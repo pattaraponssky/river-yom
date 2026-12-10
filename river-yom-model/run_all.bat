@@ -74,6 +74,13 @@ if %ERRORLEVEL%==0 (
 )
 echo.
 
+call "%~dp0ras-output-gate.bat"
+if errorlevel 1 (
+    echo [ERROR] Gate export failed
+    exit /b 1
+)
+echo.
+
 :: STEP 7 - backup ras output (สำรองผลลัพธ์ RAS)
 echo Step 7: 
 python C:\xampp\htdocs\river-yom-model\backup_ras.py

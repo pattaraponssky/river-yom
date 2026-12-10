@@ -1,79 +1,115 @@
-from hec.heclib.dss import HecDss
+import math
+import os
+import sys
+import tempfile
+import traceback
 from datetime import datetime, timedelta
 
-file = R"C:\xampp\htdocs\river-yom-model\RAS_RID03\RID03.dss"
-dssfile = HecDss.open(file)
-
-today = datetime.today()
-start_date = today - timedelta(days=7)
-end_date = today + timedelta(days=6)
-
-same_month = start_date.month == end_date.month and start_date.year == end_date.year
-
-date_part = start_date.strftime("01%b%Y")
-if not same_month:
-    end_date_part = end_date.strftime("01%b%Y")
-
-paths = [
-    "/Khlong Samrong Reach 1/187 INL STRUCT Gate #1/Gate Opening/{}/1Hour/Plan-01/".format(date_part),
-    "/Yom River Reach 2/2796 INL STRUCT Gate #1/Gate Opening/{}/1Hour/Plan-01/".format(date_part),
-    "/YOM Reach 3/77569 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/".format(date_part),
-    "/YOM Reach 2/50177 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/".format(date_part),
-] 
-
-flows_start = [dssfile.get(path) for path in paths]
-
-if not same_month:
-    path_end = [
-        "/YOM Reach 3/77569 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/".format(date_part),
-        "/YOM Reach 2/50177 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/".format(date_part),
-    ]
-    flows_end = [dssfile.get(path) for path in path_end]
+from hec.heclib.dss import HecDss
+from hec.heclib.util import Heclib
+from java.io import File
+from java.lang import Exception as JavaException
+from java.nio.file import Files, StandardCopyOption
 
 
-with open(R'C:\xampp\htdocs\river-yom\ras-output\gate_output.csv', 'w') as file:
-    file.write("DateTime,wst,tng\n")
-    
-    num_values_start = flows_start[0].numberValues
+DSS_FILE = r"C:\xampp\htdocs\river-yom-model\RAS_YOM\YOM.dss"
+OUTPUT_FILES = (
+    r"C:\xampp\htdocs\river-yom\ras-output\gate_output.csv",
+    r"C:\xampp\htdocs\ras-output\gate_output.csv",
+)
+GATE_PATHS = (
+    "/YOM Reach 3/77569 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/",  # wst
+    "/YOM Reach 2/50177 INL STRUCT Gate #1/Gate Opening/{}/1Hour/YOM-1/",  # tng
+)
+MONTH_NAMES = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
-    # Write data for flows_start
-    for i in range(num_values_start):
-        t_start = flows_start[0].getTimes().element(i)
-        date_str = t_start.date(-13)
-        date_obj = datetime.strptime(date_str, "%Y-%m-%d")
-        date_str = date_obj.strftime("%d/%m/%Y")
-        time_str = t_start.time()
 
-        if time_str == "24:00":
-            time_str = "00:00"
-            date_obj += timedelta(days=1)
-            date_str = date_obj.strftime("%d/%m/%Y")
+def read_gate(dssfile, path_template, months):
+    readings = {}
+    for month in months:
+        date_part = "01{}{:04d}".format(MONTH_NAMES[month.month - 1], month.year)
+        path = path_template.format(date_part)
+        print("Reading {}".format(path))
+        series = dssfile.get(path)
+        count = 0
+        if series.numberValues > 0:
+            times = series.getTimes()
+            for index in range(series.numberValues):
+                value = series.values[index]
+                if value == Heclib.UNDEFINED_DOUBLE or math.isnan(value) or math.isinf(value):
+                    continue
 
-        row = [date_str + " " + time_str]
+                timestamp = times.element(index)
+                day = datetime.strptime(timestamp.date(-13), "%Y-%m-%d")
+                hour, minute = map(int, timestamp.time().split(":")[:2])
+                readings[day + timedelta(hours=hour, minutes=minute)] = value
+                count += 1
+        print("{}: {} valid values".format(path, count))
+    return readings
 
-        for j in range(len(flows_start)):
-            row.append(str(flows_start[j].values[i]))
 
-        file.write(",".join(row) + "\n")
-    
-    # Write data for flows_end if different month
-    if not same_month:
-        num_values_end = flows_end[0].numberValues
-        for i in range(num_values_end):
-            t_end = flows_end[0].getTimes().element(i)
-            date_str = t_end.date(-13)
-            date_obj = datetime.strptime(date_str, "%Y-%m-%d")
-            date_str = date_obj.strftime("%d/%m/%Y")
-            time_str = t_end.time()
+def write_csv(output_path, contents):
+    directory = os.path.dirname(output_path)
+    Files.createDirectories(File(directory).toPath())
+    fd, temp_path = tempfile.mkstemp(prefix="gate_output-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as output:
+            output.write(contents)
+        Files.move(File(temp_path).toPath(), File(output_path).toPath(),
+                   StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
-            if time_str == "24:00":
-                time_str = "00:00"
-                date_obj += timedelta(days=1)
-                date_str = date_obj.strftime("%d/%m/%Y")
 
-            row = [date_str + " " + time_str]
+def export_gates(today):
+    start_month = (today - timedelta(days=7)).replace(day=1)
+    end_month = (today + timedelta(days=6)).replace(day=1)
+    months = [start_month] if start_month == end_month else [start_month, end_month]
 
-            for j in range(len(flows_end)):
-                row.append(str(flows_end[j].values[i]))
+    print("Reading Gate Opening from {}".format(DSS_FILE))
+    dssfile = HecDss.open(DSS_FILE, True)
+    try:
+        wst, tng = [read_gate(dssfile, path, months) for path in GATE_PATHS]
+    finally:
+        dssfile.done()
 
-            file.write(",".join(row) + "\n")
+    timestamps = sorted(set(wst).intersection(tng))
+    if not timestamps:
+        raise RuntimeError("No matching Gate Opening values for wst and tng in " + DSS_FILE)
+    if len(timestamps) != len(wst) or len(timestamps) != len(tng):
+        print("Skipped unmatched timestamps: wst={}, tng={}".format(
+            len(wst) - len(timestamps), len(tng) - len(timestamps)))
+
+    lines = ["DateTime,wst,tng\n"]
+    for timestamp in timestamps:
+        lines.append("{},{},{}\n".format(
+            timestamp.strftime("%d/%m/%Y %H:%M"), wst[timestamp], tng[timestamp]))
+    contents = "".join(lines)
+    for output_path in OUTPUT_FILES:
+        write_csv(output_path, contents)
+        print("{} rows written to {}".format(len(timestamps), output_path))
+
+    return len(timestamps)
+
+
+def run_export():
+    log_path = os.environ.get("GATE_EXPORT_LOG")
+    if not log_path:
+        export_gates(datetime.today().date())
+        return
+
+    with open(log_path, "w") as log:
+        original_stdout = sys.stdout
+        sys.stdout = log
+        try:
+            rows = export_gates(datetime.today().date())
+            print("[OK] Gate export completed. {} rows per CSV.".format(rows))
+        except (Exception, JavaException):
+            traceback.print_exc(file=log)
+            raise
+        finally:
+            sys.stdout = original_stdout
+
+
+run_export()

@@ -2,15 +2,14 @@ import win32com.client
 import csv
 from datetime import datetime, timedelta
 from pathlib import Path
-from ras_station_output import publish_station_csv
 
 # === เชื่อมต่อกับ HEC-RAS ===
 hec = win32com.client.Dispatch("RAS630.HECRASController")
 
 # === ระบุพาธไฟล์โครงการ HEC-RAS และไฟล์ CSV ===
 project_file = r"C:\xampp\htdocs\river-yom-model\RAS_YOM\YOM.prj"
-csv_file = r"C:\xampp\htdocs\river-yom\ras-output\output_ras.csv"
-# csv_file = r"C:\xampp\htdocs\ras-output\output_ras.csv"
+csv_file = Path(r"C:\xampp\htdocs\river-yom\ras-output\output_ras.csv")
+api_csv_file = Path(r"C:\xampp\htdocs\ras-output\output_ras.csv")
 
 # === เปิดโครงการ HEC-RAS ===
 hec.Project_Open(project_file)
@@ -77,13 +76,21 @@ for profile_index in range(1, num_profiles):  # profile_index 0 คือ header
 hec.Project_Close()
 
 # === บันทึกข้อมูลลง CSV ===
-with open(csv_file, mode="w", newline="", encoding="utf-8") as file:
-    writer = csv.writer(file)
-    writer.writerows(data)
+for output_file in (csv_file, api_csv_file):
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    with output_file.open(mode="w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerows(data)
 
-print(f"\nบันทึกค่าระดับน้ำลงไฟล์ CSV เรียบร้อย: {csv_file}")
+    print(f"\nบันทึกค่าระดับน้ำลงไฟล์ CSV เรียบร้อย: {output_file}")
 
 try:
-    print(f"Station CSV: {publish_station_csv(Path(csv_file))}")
+    from ras_station_output import publish_station_csv
+
+    print(f"Station CSV: {publish_station_csv(csv_file)}")
+except ModuleNotFoundError as error:
+    if error.name != "ras_station_output":
+        raise
+    print("Station CSV skipped: place ras_station_output.py next to ras-output.py.")
 except (OSError, ValueError, StopIteration) as error:
     print(f"Station CSV could not be published: {error}")
