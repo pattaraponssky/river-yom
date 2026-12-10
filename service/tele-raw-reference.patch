@@ -1,0 +1,442 @@
+เก็บระดับน้ำดิบใน tele_data และตั้งระดับอ้างอิงใน tele_info
+
+ไฟล์นี้เก็บชุดแก้ไขไว้สำหรับเปิดใช้ภายหลัง ขณะที่ระบบปัจจุบันยังเขียน
+ระดับที่บวกค่าอ้างอิงแล้วลง tele_data.wl ตามเดิม
+
+วิธีนำชุดแก้ไขกลับมาใช้
+
+1. จากราก repo ตรวจและลง patch
+   git apply --check service/tele-raw-reference.patch
+   git apply service/tele-raw-reference.patch
+2. สำรองฐานข้อมูล แล้วรัน php spark migrate ใน river-yom-api
+   ค่าอ้างอิงเริ่มต้นของ YR.01 ถึง YR.06 มาจาก service เดิม
+   migration จะเติมเฉพาะสถานีที่ยังไม่มีค่าอ้างอิง
+3. ลง API และเว็บรุ่นที่รองรับการอ่านผ่าน tele_data_readings
+   แล้วตรวจข้อมูลเก่าและค่าอ้างอิงในหน้าตั้งค่าสถานี
+4. ตั้ง TELE_STORE_RAW_WL=1 ให้ process ที่รัน service/mqtt-ingest.js แล้วรีสตาร์ต
+   ตรวจว่าแถวใหม่มี wl_is_raw=1 และ API แสดงระดับน้ำเป็น ม.รทก. ถูกต้อง
+
+tele_data.wl ของแถวใหม่จะเป็นค่าดิบเป็นเมตรตามรอบ 5 นาทีเดิม
+API จะใช้ tele_info.reference_wl ปัจจุบันกับข้อมูลดิบย้อนหลังทั้งหมดของสถานีนั้น
+และคำนวณอัตราการไหลจากระดับหลังบวกอีกครั้ง ข้อมูลเก่าที่บวกไว้แล้วจะใช้ค่าเดิม
+ไม่มีการแปลงข้อมูลย้อนหลังหรือแก้รอบ backup ของ tele_data_raw
+
+ถ้าต้องหยุดการเขียนค่าดิบหลังเปิดใช้ ให้ตั้ง TELE_STORE_RAW_WL=0
+และรีสตาร์ต service รุ่นที่รองรับทั้งสองโหมด โดยเก็บ API และ views รุ่นใหม่ไว้
+เพื่ออ่านแถวที่เป็นค่าดิบแล้วได้ถูกต้อง migration จะไม่ยอมย้อน schema ขณะที่ยังมีแถวค่าดิบ
+
+ชุดนี้ผ่านการทดสอบกับ MariaDB ชั่วคราวและ MQTT จำลอง
+การเตรียม patch นี้ไม่เปลี่ยนฐานข้อมูลหรือ service ที่รันอยู่บนเครื่องจริง
+
+diff --git a/river-yom-api/app/Controllers/DailyApi.php b/river-yom-api/app/Controllers/DailyApi.php
+index 05ba6e0..b42877b 100644
+--- a/river-yom-api/app/Controllers/DailyApi.php
++++ b/river-yom-api/app/Controllers/DailyApi.php
+@@ -25,7 +25,7 @@ class DailyApi extends ResourceController
+             'rain' => ['rain_data', 'reading.rain_mm'],
+             'flow' => ['flow_data', 'reading.wl, reading.discharge'],
+             'gate' => ['gate_data', 'reading.wl_upper, reading.wl_lower, reading.discharge'],
+-            'tele' => ['tele_data', 'reading.wl, reading.discharge, reading.rain_mm'],
++            'tele' => ['tele_data_readings', 'reading.wl, reading.discharge, reading.rain_mm'],
+         ];
+         $db = db_connect();
+         $now = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Bangkok'));
+@@ -53,7 +53,7 @@ class DailyApi extends ResourceController
+     public function stationHistory(string $type, string $staCode)
+     {
+         $sources = [
+-            'tele' => ['tele_data', 'datetime, wl, discharge'],
++            'tele' => ['tele_data_readings', 'datetime, wl, discharge'],
+             'flow' => ['flow_data', 'datetime, wl, discharge'],
+             'gate' => ['gate_data', 'datetime, wl_upper, wl_lower, discharge'],
+         ];
+diff --git a/river-yom-api/app/Models/TeleInfoModel.php b/river-yom-api/app/Models/TeleInfoModel.php
+index 0d56cb0..3823433 100644
+--- a/river-yom-api/app/Models/TeleInfoModel.php
++++ b/river-yom-api/app/Models/TeleInfoModel.php
+@@ -11,6 +11,9 @@ class TeleInfoModel extends Model
+     protected $useAutoIncrement = false; // ❌ ปิดเพราะ res_code ไม่ใช่ AUTO_INCREMENT
+ 
+     protected $returnType = 'array';
++    protected $validationRules = [
++        'reference_wl' => 'permit_empty|numeric|greater_than_equal_to[-9999999.999]|less_than_equal_to[9999999.999]',
++    ];
+     protected $allowedFields = [
+         'sta_code', 'sta_name', 'river', 'tambon', 'district', 'province', 'capacity', 'lat', 'long', 'reference_wl', 'photo'
+     ];
+diff --git a/river-yom-api/app/Models/TeleModel.php b/river-yom-api/app/Models/TeleModel.php
+index 72cbe31..97cd08a 100644
+--- a/river-yom-api/app/Models/TeleModel.php
++++ b/river-yom-api/app/Models/TeleModel.php
+@@ -7,7 +7,7 @@ use CodeIgniter\Model;
+ class TeleModel extends Model
+ {
+ 
+-    protected $table = 'tele_data'; // ชื่อตารางจริงในฐานข้อมูลของคุณ
++    protected $table = 'tele_data_readings';
+     protected $allowedFields = ['sta_code', 'datetime', 'wl', 'discharge', 'rain_mm']; // กำหนดฟิลด์ที่แก้ไขได้ (ถ้าจำเป็น)
+     
+       public function getTeleInfo()
+@@ -53,7 +53,7 @@ class TeleModel extends Model
+ 
+     public function getTeleDataByCode($sta_code)
+     {
+-        return $this->db->table('tele_data')
++        return $this->db->table($this->table)
+             ->where('sta_code', $sta_code)
+             ->where("TIME(datetime)", '07:00:00')
+             ->orderBy('datetime', 'ASC')
+@@ -64,7 +64,7 @@ class TeleModel extends Model
+     // public function getTeleDataByCodeAndYearRange($sta_code, $startYear, $endYear)
+     // {
+         
+-    //     return $this->db->table('tele_data')
++    //     return $this->db->table($this->table)
+     //         ->select("DATE(datetime) as date, sta_code, wl, discharge, rain_mm")
+     //         ->where('sta_code', $sta_code)
+     //         ->where("YEAR(datetime) >=", $startYear)
+@@ -99,7 +99,7 @@ class TeleModel extends Model
+                             ORDER BY ABS(TIMESTAMPDIFF(SECOND, t.datetime,
+                                 TIMESTAMP(DATE(t.datetime), '07:00:00')))
+                         ) AS rn
+-                    FROM tele_data t
++                    FROM tele_data_readings t
+                     WHERE t.sta_code = ?
+                     AND YEAR(t.datetime) BETWEEN ? AND ?
+                 ) snap
+@@ -159,7 +159,7 @@ class TeleModel extends Model
+                         PARTITION BY ROUND(UNIX_TIMESTAMP(t.datetime) / 3600)
+                         ORDER BY ABS(UNIX_TIMESTAMP(t.datetime) - ROUND(UNIX_TIMESTAMP(t.datetime) / 3600) * 3600)
+                     ) AS rn
+-                FROM tele_data t
++                FROM tele_data_readings t
+                 WHERE t.sta_code = ?
+             ) ranked
+             WHERE rn = 1
+@@ -192,7 +192,7 @@ class TeleModel extends Model
+                             PARTITION BY ROUND(UNIX_TIMESTAMP(t.datetime) / 3600)
+                             ORDER BY ABS(UNIX_TIMESTAMP(t.datetime) - ROUND(UNIX_TIMESTAMP(t.datetime) / 3600) * 3600)
+                         ) AS rn
+-                    FROM tele_data t
++                    FROM tele_data_readings t
+                     WHERE t.sta_code = ?
+                     AND YEAR(t.datetime) BETWEEN ? AND ?
+                 ) deduped
+@@ -258,8 +258,14 @@ class TeleModel extends Model
+             throw new \InvalidArgumentException("No data to update");
+         }
+ 
++        if (array_key_exists('wl', $updateData)) {
++            $updateData['wl_is_raw'] = 0;
++        } else {
++            unset($updateData['wl_is_raw']);
++        }
++
+         $convertedDate = $this->convertDateFormat($date);
+-        $builder = $this->db->table($this->table);
++        $builder = $this->db->table('tele_data');
+ 
+         $exists = $builder->where('sta_code', $sta_code)
+                         ->where('DATE(datetime)', $convertedDate)
+@@ -293,13 +299,16 @@ class TeleModel extends Model
+             $date = $this->convertDateFormat($data['date']);
+ 
+             $updateData = $data;
+-            unset($updateData['sta_code'], $updateData['date']);
++            unset($updateData['sta_code'], $updateData['date'], $updateData['wl_is_raw']);
++            if (array_key_exists('wl', $updateData)) {
++                $updateData['wl_is_raw'] = 0;
++            }
+ 
+             if (empty($updateData)) {
+                 continue;
+             }
+ 
+-            $builder = $this->db->table($this->table);
++            $builder = $this->db->table('tele_data');
+ 
+             $exists = $builder->where('sta_code', $sta_code)
+                             ->where('DATE(datetime)', $date)
+@@ -331,7 +340,7 @@ class TeleModel extends Model
+     {
+         $convertedDate = $this->convertDateFormat($date);
+ 
+-        return (bool) $this->db->table($this->table)
++        return (bool) $this->db->table('tele_data')
+             ->where('sta_code', $sta_code)
+             ->where('DATE(datetime) ', $convertedDate)
+             ->countAllResults();
+diff --git a/river-yom/components/Setting/Info/stationInfoConfig.tsx b/river-yom/components/Setting/Info/stationInfoConfig.tsx
+index 280f6ac..abb6091 100644
+--- a/river-yom/components/Setting/Info/stationInfoConfig.tsx
++++ b/river-yom/components/Setting/Info/stationInfoConfig.tsx
+@@ -146,6 +146,7 @@ export const TELE_STATION_CONFIG: StationInfoConfig = {
+     { name: "tambon", label: "ตำบล", section: "ที่ตั้ง", placeholder: "ตำบล" },
+     { name: "district", label: "อำเภอ", section: "ที่ตั้ง", placeholder: "อำเภอ" },
+     { name: "province", label: "จังหวัด", section: "ที่ตั้ง", placeholder: "จังหวัด" },
++    { name: "reference_wl", label: "ระดับอ้างอิง (ม.รทก.)", section: "ข้อมูลทางน้ำ", type: "number", placeholder: "เช่น 32.594" },
+     { name: "capacity", label: "ความจุลำน้ำ (ลบ.ม./วินาที)", section: "ข้อมูลทางน้ำ", type: "number", placeholder: "เช่น 350" },
+     { name: "lat", label: "ละติจูด", section: "พิกัด", type: "number", placeholder: "เช่น 16.4821" },
+     { name: "long", label: "ลองจิจูด", section: "พิกัด", type: "number", placeholder: "เช่น 100.1245" },
+diff --git a/service/mqtt-ingest.js b/service/mqtt-ingest.js
+index 595cf09..aa84515 100644
+--- a/service/mqtt-ingest.js
++++ b/service/mqtt-ingest.js
+@@ -25,6 +25,7 @@ const DB_CONFIG = {
+ };
+ 
+ const pool = mysql.createPool(DB_CONFIG);
++const storeRawWl = process.env.TELE_STORE_RAW_WL === '1';
+ 
+ // ── ค่าชดเชยระดับน้ำ (wl offset) แยกรายสถานี ────────────
+ const STATION_WL_OFFSET = {
+@@ -42,10 +43,6 @@ const STATION_WL_OFFSET = {
+   // YR06: 34.690,
+ };
+ 
+-function getWlOffset(staCode) {
+-  return STATION_WL_OFFSET[staCode] ?? 0;
+-}
+-
+ function toDbStaCode(rawStationId) {
+   const match = /^YR(\d+)$/.exec(rawStationId);
+   if (!match) return rawStationId;
+@@ -169,20 +166,28 @@ function wlToDischarge(rawStationId, wl) {
+   return null;
+ }
+ 
+-// ── คำนวณ wl ที่จะเก็บจริง = wl ดิบ + offset ของสถานีนั้น ──
+-function computeAdjustedWl(payload) {
+-  const rawWl = payload.water_level !== undefined
+-    ? payload.water_level
+-    : payload.raw_value;
++function getRawWl(payload) {
++  const value = payload.water_level ?? payload.raw_value;
++  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) {
++    return null;
++  }
+ 
+-  if (rawWl === undefined || rawWl === null) return { rawWl: null, offset: 0, adjWl: null };
++  const level = Number(value);
++  return Number.isFinite(level) ? level : null;
++}
+ 
+-  const offset = getWlOffset(payload.station_id);
+-  return { rawWl, offset, adjWl: rawWl + offset };
++async function getReferenceWl(staCode) {
++  const [rows] = await pool.execute('SELECT reference_wl FROM tele_info WHERE sta_code = ?', [staCode]);
++  const reference = rows[0]?.reference_wl;
++  return reference == null ? null : Number(reference);
+ }
+ 
+ // ── validate payload ก่อนเขียนลง DB ────────────────────
+ function validatePayload(payload) {
++  if (!payload || typeof payload.station_id !== 'string' || payload.station_id.trim() === '') {
++    return 'missing or invalid station_id';
++  }
++
+   const required = ['station_id', 'timestamp', 'status'];
+   for (const key of required) {
+     if (payload[key] === undefined || payload[key] === null) {
+@@ -223,13 +228,14 @@ function roundToNearest5Min(ts) {
+   return formatDbTimestamp(rounded);
+ }
+ 
+-async function saveToTeleData(sta_code, roundedTimestamp, adjWl, discharge, payload) {
++async function saveToTeleData(sta_code, roundedTimestamp, rawWl, adjWl, discharge, payload) {
+   const sql = `
+     INSERT INTO tele_data
+-      (sta_code, datetime, wl, discharge, rain_mm)
+-    VALUES (?, ?, ?, ?, ?)
++      (sta_code, datetime, wl, discharge, rain_mm, wl_is_raw)
++    VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       wl = VALUES(wl),
++      wl_is_raw = VALUES(wl_is_raw),
+       discharge = VALUES(discharge),
+       rain_mm = VALUES(rain_mm)
+   `;
+@@ -237,9 +243,10 @@ async function saveToTeleData(sta_code, roundedTimestamp, adjWl, discharge, payl
+   const params = [
+     sta_code,
+     roundedTimestamp,
+-    adjWl,
+-    discharge,
++    storeRawWl ? rawWl : adjWl,
++    storeRawWl ? null : discharge,
+     payload.rainfall ?? null,
++    storeRawWl ? 1 : 0,
+   ];
+ 
+   await pool.execute(sql, params);
+@@ -327,16 +334,29 @@ client.on('message', async (topic, messageBuf) => {
+     return;
+   }
+ 
+-  const { rawWl, offset, adjWl } = computeAdjustedWl(payload);
++  const rawWl = getRawWl(payload);
+   const sta_code = toDbStaCode(payload.station_id);
+-  const discharge = wlToDischarge(payload.station_id, adjWl);
+ 
+   // ✅ ปัดเวลาให้เป็นช่วง 5 นาทีก่อนเก็บ (ทั้ง tele_data และ tele_data_raw)
+   const roundedTimestamp = roundToNearest5Min(payload.timestamp);
+ 
++  let offset = null;
+   try {
+-    await saveToTeleDataRaw(sta_code, roundedTimestamp, rawWl, offset, adjWl, discharge, payload);
+-    await saveToTeleData(sta_code, roundedTimestamp, adjWl, discharge, payload);
++    offset = await getReferenceWl(sta_code);
++  } catch (e) {
++    console.error(`[DB] reference lookup failed for ${sta_code}:`, e.message);
++  }
++  if (offset === null && !storeRawWl) {
++    offset = STATION_WL_OFFSET[payload.station_id] ?? 0;
++  }
++  if (rawWl !== null && offset === null) {
++    console.warn(`[DB] no reference level configured for ${sta_code}`);
++  }
++  const adjWl = rawWl === null || offset === null ? null : rawWl + offset;
++  const discharge = wlToDischarge(payload.station_id, adjWl);
++
++  try {
++    await saveToTeleData(sta_code, roundedTimestamp, rawWl, adjWl, discharge, payload);
+ 
+     console.log(
+       `[DB] saved ${payload.station_id} (sta_code=${sta_code}) ` +
+@@ -346,6 +366,12 @@ client.on('message', async (topic, messageBuf) => {
+   } catch (e) {
+     console.error(`[DB] insert failed for ${payload.station_id}:`, e.message);
+   }
++
++  try {
++    await saveToTeleDataRaw(sta_code, roundedTimestamp, rawWl, offset, adjWl, discharge, payload);
++  } catch (e) {
++    console.error(`[DB] raw archive insert failed for ${sta_code}:`, e.message);
++  }
+ });
+ 
+ process.on('SIGINT', async () => {
+@@ -353,4 +379,4 @@ process.on('SIGINT', async () => {
+   client.end();
+   await pool.end();
+   process.exit(0);
+-});
+\ No newline at end of file
++});
+diff --git a/river-yom-api/app/Database/Migrations/2026-12-10-100000_StoreRawTeleWaterLevel.php b/river-yom-api/app/Database/Migrations/2026-12-10-100000_StoreRawTeleWaterLevel.php
+new file mode 100644
+index 0000000..5b0ac33
+--- /dev/null
++++ b/river-yom-api/app/Database/Migrations/2026-12-10-100000_StoreRawTeleWaterLevel.php
+@@ -0,0 +1,111 @@
++<?php
++
++namespace App\Database\Migrations;
++
++use CodeIgniter\Database\Migration;
++use RuntimeException;
++
++class StoreRawTeleWaterLevel extends Migration
++{
++    private const REFERENCE_LEVELS = [
++        'YR.01' => '32.594',
++        'YR.02' => '39.548',
++        'YR.03' => '40.910',
++        'YR.04' => '37.082',
++        'YR.05' => '30.920',
++        'YR.06' => '34.690',
++    ];
++
++    // Rating curves used by MQTT when this migration was introduced.
++    private const LEVELS = [
++        'YR.01' => [32.113, 34.394, 34.685, 35.025, 35.709, 36.493, 37.653, 39.398, 42.773, 45.064, 47.899],
++        'YR.02' => [38.214, 38.780, 39.049, 39.341, 39.895, 40.507, 41.286, 42.233, 43.943, 46.004, 48.809],
++        'YR.03' => [40.506, 41.143, 41.398, 41.697, 42.186, 42.722, 43.545, 45.181, 46.867, 48.876, 52.026],
++        'YR.04' => [37.076, 37.224, 37.301, 37.398, 37.610, 37.878, 38.286, 38.908, 42.409, 44.712, 47.593],
++        'YR.05' => [31.895, 33.325, 33.473, 33.696, 34.250, 34.956, 36.161, 37.960, 41.776, 43.969, 46.558],
++        'YR.06' => [34.205, 34.427, 34.550, 34.934, 35.745, 36.595, 37.772, 39.013, 41.418, 43.416, 46.255],
++    ];
++    private const FLOWS = [0, 2, 5, 10, 25, 50, 100, 200, 500, 1000, 2000];
++
++    public function up()
++    {
++        $this->db->resetDataCache();
++        if (!$this->db->fieldExists('reference_wl', 'tele_info')) {
++            $this->forge->addColumn('tele_info', [
++                'reference_wl' => ['type' => 'DECIMAL', 'constraint' => '10,3', 'null' => true],
++            ]);
++        }
++        if (!$this->db->fieldExists('wl_is_raw', 'tele_data')) {
++            $this->forge->addColumn('tele_data', [
++                'wl_is_raw' => ['type' => 'TINYINT', 'constraint' => 1, 'null' => false, 'default' => 0],
++            ]);
++        }
++        foreach (self::REFERENCE_LEVELS as $station => $reference) {
++            $this->db->table('tele_info')
++                ->where('sta_code', $station)
++                ->where('reference_wl', null)
++                ->update(['reference_wl' => $reference]);
++        }
++
++        $data = $this->tableName('tele_data');
++        $info = $this->tableName('tele_info');
++        $levels = $this->tableName('tele_data_levels');
++        $readings = $this->tableName('tele_data_readings');
++        $this->db->query("
++            CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW {$levels} AS
++            SELECT d.sta_code, d.datetime,
++                   CASE WHEN d.wl_is_raw = 1 THEN d.wl + i.reference_wl ELSE d.wl END AS wl,
++                   d.discharge, d.rain_mm, d.wl_is_raw
++            FROM {$data} d
++            LEFT JOIN {$info} i ON i.sta_code = d.sta_code
++        ");
++        $discharge = $this->dischargeExpression();
++        $this->db->query("
++            CREATE OR REPLACE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW {$readings} AS
++            SELECT sta_code, datetime, wl,
++                   CASE WHEN wl_is_raw = 1 AND discharge IS NULL AND wl IS NOT NULL
++                        THEN {$discharge}
++                        ELSE discharge END AS discharge,
++                   rain_mm
++            FROM {$levels}
++        ");
++        $this->db->resetDataCache();
++    }
++
++    public function down()
++    {
++        if ($this->db->table('tele_data')->where('wl_is_raw', 1)->limit(1)->get()->getRow()) {
++            throw new RuntimeException('Disable raw MQTT writes and migrate raw readings before rolling back.');
++        }
++        $this->db->query('DROP VIEW IF EXISTS ' . $this->tableName('tele_data_readings'));
++        $this->db->query('DROP VIEW IF EXISTS ' . $this->tableName('tele_data_levels'));
++        $this->forge->dropColumn('tele_data', 'wl_is_raw');
++        // Keep configured station reference levels, including pre-existing values.
++    }
++
++    private function tableName(string $name): string
++    {
++        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
++    }
++
++    private function dischargeExpression(): string
++    {
++        $stationCases = [];
++        foreach (self::LEVELS as $station => $levels) {
++            $cases = ["WHEN wl <= {$levels[0]} THEN 0"];
++            $lastIndex = count($levels) - 1;
++            for ($index = 1; $index <= $lastIndex; $index++) {
++                $lower = $levels[$index - 1];
++                $upper = $levels[$index];
++                $flow = self::FLOWS[$index - 1];
++                $flowDifference = self::FLOWS[$index] - $flow;
++                $segment = "{$flow} + (wl - {$lower}) * {$flowDifference} / ({$upper} - {$lower})";
++                $cases[] = $index === $lastIndex ? "ELSE {$segment}" : "WHEN wl <= {$upper} THEN {$segment}";
++            }
++
++            $stationCases[] = 'WHEN ' . $this->db->escape($station) . ' THEN CASE ' . implode(' ', $cases) . ' END';
++        }
++
++        return 'CASE sta_code ' . implode(' ', $stationCases) . ' ELSE NULL END';
++    }
++}

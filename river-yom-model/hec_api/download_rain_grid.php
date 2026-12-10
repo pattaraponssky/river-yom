@@ -47,31 +47,31 @@ function downloadFileUsingCurl($url, $filename) {
         return false;
     }
 
-    if ($file_content === false) {
+    if ($file_content === false || $http_code !== 200 || $file_content === '') {
         $error = curl_error($ch);
-        echo "ไม่สามารถดาวน์โหลดไฟล์ได้! Error: " . ($error ?: "Unknown") . "<br>";
+        echo "ไม่สามารถดาวน์โหลดไฟล์ได้! Error: " . ($error ?: "HTTP $http_code") . "<br>";
         curl_close($ch);
         return false;
     }
     
     // บันทึกข้อมูลลงในไฟล์
-    file_put_contents($filename, $file_content);
     curl_close($ch);
-    return true;
+    return file_put_contents($filename, $file_content) === strlen($file_content);
 }
 
-$folder = "./rain_grid"; 
+$folder = __DIR__ . "/rain_grid";
 if (!is_writable(dirname($folder))) { // ควรเช็คสิทธิ์การเขียนบน parent directory ก่อนสร้างโฟลเดอร์
     echo "โฟลเดอร์ที่อยู่เหนือ rain_grid ไม่มีสิทธิ์ในการเขียน<br>";
-    // ออกจากโปรแกรมถ้าไม่สามารถดำเนินการต่อได้
-    exit; 
+    http_response_code(500);
+    exit;
 } else {
     echo "สามารถเขียนไฟล์ลงในโฟลเดอร์ได้<br>";
 }
 
 // ตรวจสอบว่าโฟลเดอร์มีอยู่แล้วหรือไม่ ถ้าไม่มีให้สร้าง
-if (!is_dir($folder)) {
-    mkdir($folder, 0777, true);
+if (!is_dir($folder) && !mkdir($folder, 0777, true)) {
+    http_response_code(500);
+    exit("Cannot create rain_grid directory.");
 }
 
 // สร้าง DateTime object สำหรับวันและเวลาเริ่มต้น
@@ -112,6 +112,7 @@ foreach ($urls_to_try as $url) {
 }
 
 if (!$downloaded) {
+    http_response_code(502);
     echo "## ไม่สามารถดาวน์โหลดไฟล์ที่ถูกต้องได้เลย!";
 }
 ?>

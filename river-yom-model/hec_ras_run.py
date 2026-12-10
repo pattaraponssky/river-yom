@@ -50,7 +50,7 @@ for version in RAS_VERSIONS:
 
 if ras is None:
     print(" Failed to connect to any HEC-RAS version.")
-    exit()
+    raise SystemExit(1)
 
 try:
     ras.ShowRas()
@@ -59,7 +59,7 @@ try:
 
     if not ras.Project_Current():
         print(" No project is currently open!")
-        exit()
+        raise SystemExit(1)
     else:
         print(f" Project '{ras.Project_Current()}' is open.")
 
@@ -69,7 +69,7 @@ try:
         plans = plans_info[1]  
     else:
         print(" Error: Unexpected plan structure received.")
-        exit()
+        raise SystemExit(1)
 
     print(f" Available Plans: {plans}")
 
@@ -116,7 +116,9 @@ try:
     except Exception as e:
         print(f"Could not kill processes: {e}")
 
+    if not success:
+        raise SystemExit(1)
+
 except Exception as e:
     print(f" Error while running Unsteady Flow Analysis: {e}")
-    exit()
-ee
+    raise SystemExit(1)

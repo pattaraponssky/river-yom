@@ -1,29 +1,24 @@
 import csv
-import json
 import requests
-import os
+from pathlib import Path
 
 # === Configuration ===
 # กำหนดการตั้งค่าสำหรับไฟล์ CSV และ URL ปลายทางแต่ละชุด
+OUTPUT_DIR = Path(r"C:\xampp\htdocs\river-yom\ras-output")
 FILE_CONFIGS = [
     {
-        "file_path": "../ras-output/gate_open_wst.csv",
+        "file_path": OUTPUT_DIR / "gate_open_wst.csv",
         "url": "http://wms-rio3.rid.go.th/wangsatue/api/rid/water-data/open",
         "name": "WST Gate Data"
     },
     {
-        "file_path": "../ras-output/gate_open_tng.csv",
+        "file_path": OUTPUT_DIR / "gate_open_tng.csv",
         "url": "http://wms-rio3.rid.go.th/thanangngam/api/rid/water-data/open",
         "name": "TNG Gate Data"
     },
-    {
-        "file_path": "../ras-output/gate_open_kpk.csv",
-        "url": "http://wms-rio3.rid.go.th/wangsatue/api/rid/water-data/open",
-        "name": "KPK Gate Data"
-    }
 ]
 
-def send_data_to_api(file_path: str, url: str, name: str):
+def send_data_to_api(file_path: Path, url: str, name: str) -> bool:
     data_list = []
     
     # 1. อ่านไฟล์ CSV
@@ -34,7 +29,7 @@ def send_data_to_api(file_path: str, url: str, name: str):
             # ตรวจสอบ fieldnames
             if reader.fieldnames is None:
                 print(f"⚠️ {name}: ไฟล์ CSV ว่างหรือไม่มี fieldnames")
-                return
+                return False
             
             # กรองเฉพาะคอลัมน์ gateX_ht
             gate_ht_fields = [f for f in reader.fieldnames if f.startswith("gate") and f.endswith("_ht")]
@@ -58,18 +53,18 @@ def send_data_to_api(file_path: str, url: str, name: str):
 
                 except Exception as e:
                     print(f"⚠️ {name}: ข้อมูล row ผิดพลาด: {e}")
-                    continue
+                    return False
 
     except FileNotFoundError:
         print(f"❌ {name}: ไม่พบไฟล์ CSV ที่ {file_path}")
-        return
+        return False
     except Exception as e:
         print(f"❌ {name}: เกิดข้อผิดพลาดในการอ่าน CSV: {e}")
-        return
+        return False
 
     if not data_list:
         print(f"⚠️ {name}: ไม่มีข้อมูลที่จะส่ง")
-        return
+        return False
 
     # 2. ส่ง POST request
     print(f"\n🚀 {name}: กำลังส่งข้อมูล {len(data_list)} รายการไปยัง {url}...")
@@ -84,6 +79,7 @@ def send_data_to_api(file_path: str, url: str, name: str):
 
         if response.status_code in (200, 201):
             print(f"✅ {name}: ส่งข้อมูลสำเร็จ (Status: {response.status_code})")
+            return True
         else:
             print(f"❌ {name}: ส่งข้อมูลไม่สำเร็จ (Status: {response.status_code})")
             print(f"   Response (ตัวอย่าง): {response.text[:200]}")
@@ -91,12 +87,10 @@ def send_data_to_api(file_path: str, url: str, name: str):
     except requests.exceptions.RequestException as e:
         print(f"❌ {name}: เกิดข้อผิดพลาดในการเชื่อมต่อ: {e}")
 
+    return False
+
 
 # === Main Execution ===
 if __name__ == "__main__":
-    for config in FILE_CONFIGS:
-        send_data_to_api(
-            config["file_path"],
-            config["url"],
-            config["name"]
-        )
+    results = [send_data_to_api(**config) for config in FILE_CONFIGS]
+    raise SystemExit(0 if all(results) else 1)

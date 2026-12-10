@@ -21,6 +21,7 @@ import {
   ToggleButtonGroup,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LoginIcon from '@mui/icons-material/Login';
 import LogoutIcon from '@mui/icons-material/Logout';
 import { Path_URL } from '@/lib/utility';
@@ -47,6 +48,7 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
   const [loginOpen, setLoginOpen] = useState(false);
   const [userMenu, setUserMenu] = useState<null | HTMLElement>(null);
   const [settingsMenu, setSettingsMenu] = useState<null | HTMLElement>(null);
+  const [waterManagementMenu, setWaterManagementMenu] = useState<null | HTMLElement>(null);
   const isDark = theme.palette.mode === 'dark';
   const primary = theme.palette.primary.main;
   const { mode, toggleTheme } = useThemeMode();
@@ -92,7 +94,7 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
         <Toolbar
           sx={{
             minHeight: { xs: 64, sm: 64 },
-            px: { xs: 3, md: 0.5 },
+            px: { xs: 2, sm: 3, md: 0.5 },
             pr: { xs: 2, md: 2 },
             display: 'flex',
             justifyContent: 'space-between',
@@ -121,7 +123,7 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
 
             <Box
               sx={{
-                width: 64,
+                width: { xs: 46, sm: 64 },
                 height: 64,
                 display: 'flex',
                 alignItems: 'center',
@@ -135,6 +137,47 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
                 style={{ height: isMobile ? 38 : 46, objectFit: 'contain' }}
               />
             </Box>
+
+            <Tooltip title="กลับสู่ระบบจัดการน้ำ" placement="bottom">
+              <Button
+                id="water-management-button"
+                aria-label="กลับสู่ระบบจัดการน้ำ"
+                aria-haspopup="menu"
+                aria-controls={waterManagementMenu ? 'water-management-menu' : undefined}
+                aria-expanded={Boolean(waterManagementMenu)}
+                onClick={(event) => setWaterManagementMenu(event.currentTarget)}
+                sx={{
+                  ...glassStyle,
+                  minWidth: 34,
+                  minHeight: 36,
+                  px: { xs: 0.75, md: 1.25 },
+                  gap: 0.75,
+                  color: '#fff',
+                  fontFamily: 'Prompt, sans-serif',
+                  textTransform: 'none',
+                  whiteSpace: 'nowrap',
+                  '&:hover': { background: 'rgba(255,255,255,0.22)' },
+                }}
+              >
+                <ArrowBackIcon fontSize="small" />
+                <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
+                  กลับสู่ระบบจัดการน้ำ
+                </Box>
+              </Button>
+            </Tooltip>
+            <Menu
+              anchorEl={waterManagementMenu}
+              open={Boolean(waterManagementMenu)}
+              onClose={() => setWaterManagementMenu(null)}
+              slotProps={{ list: { id: 'water-management-menu', 'aria-labelledby': 'water-management-button' } }}
+            >
+              <MenuItem component="a" href="http://wms-rio3.rid.go.th/thanangngam">
+                ระบบจัดการน้ำท่านางงาม
+              </MenuItem>
+              <MenuItem component="a" href="http://wms-rio3.rid.go.th/wangsatue/">
+                ระบบจัดการน้ำวังสะตือ
+              </MenuItem>
+            </Menu>
           </Box>
 
           {/* กลาง: ชื่อระบบ */}
@@ -143,19 +186,20 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
               position: 'absolute',
               left: '50%',
               transform: 'translateX(-50%)',
+              maxWidth: { sm: 'calc(100% - 350px)', md: 'calc(100% - 480px)' },
               textAlign: 'center',
               pointerEvents: 'none',
               display: { xs: 'none', sm: 'block' },
             }}
           >
             <Typography
+              noWrap
               sx={{
                 fontWeight: 600,
                 color: '#fff',
                 fontFamily: 'Prompt, sans-serif',
                 fontSize: { sm: '0.95rem', md: '1.2rem' },
                 lineHeight: 1.3,
-                whiteSpace: 'nowrap',
               }}
             >
               {title || 'ระบบติดตามสถานการณ์น้ำระยะไกลอัตโนมัติ'}
@@ -337,7 +381,7 @@ const Header: React.FC<HeaderProps> = ({ title, open, setOpen }) => {
                 onClick={() => setLoginOpen(true)}
                 sx={{
                   borderRadius: '999px',
-                  px: 2.5,
+                  px: { xs: 1.25, sm: 2.5 },
                   textTransform: 'none',
                   fontWeight: 600,
                   background: `linear-gradient(90deg, ${theme.palette.secondary.main}, ${theme.palette.secondary.light ?? theme.palette.secondary.main})`,

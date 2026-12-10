@@ -2,6 +2,7 @@ import win32com.client
 import csv
 from datetime import datetime, timedelta
 from pathlib import Path
+from ras_station_output import publish_station_csv
 
 # === เชื่อมต่อกับ HEC-RAS ===
 hec = win32com.client.Dispatch("RAS630.HECRASController")
@@ -16,7 +17,7 @@ hec.Project_Open(project_file)
 current_project = hec.Project_Current()
 if not current_project:
     print("ไม่สามารถเปิดไฟล์โครงการ HEC-RAS ได้ ตรวจสอบพาธไฟล์ .prj")
-    exit()
+    raise SystemExit(1)
 
 print(f"เปิดโครงการสำเร็จ: {current_project}")
 
@@ -74,6 +75,8 @@ for profile_index in range(1, num_profiles):  # profile_index 0 คือ header
 
 # === ปิดโครงการ HEC-RAS ===
 hec.Project_Close()
+if len(data) == 1:
+    raise SystemExit("HEC-RAS returned no water level values.")
 
 # === บันทึกข้อมูลลง CSV ===
 for output_file in (csv_file, api_csv_file):
@@ -84,13 +87,4 @@ for output_file in (csv_file, api_csv_file):
 
     print(f"\nบันทึกค่าระดับน้ำลงไฟล์ CSV เรียบร้อย: {output_file}")
 
-try:
-    from ras_station_output import publish_station_csv
-
-    print(f"Station CSV: {publish_station_csv(csv_file)}")
-except ModuleNotFoundError as error:
-    if error.name != "ras_station_output":
-        raise
-    print("Station CSV skipped: place ras_station_output.py next to ras-output.py.")
-except (OSError, ValueError, StopIteration) as error:
-    print(f"Station CSV could not be published: {error}")
+print(f"Station CSV: {publish_station_csv(csv_file)}")

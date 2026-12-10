@@ -13,6 +13,7 @@ def write_station_csv(source: Path, run_date: str) -> Path:
     archive.mkdir(exist_ok=True)
     target = archive / f"output_ras_stations_{run_date}.csv"
     temporary = None
+    station_rows = 0
 
     try:
         with source.open(encoding="utf-8-sig", newline="") as raw:
@@ -35,7 +36,10 @@ def write_station_csv(source: Path, run_date: str) -> Path:
                         continue
                     if section in STATION_SECTIONS:
                         writer.writerow(row)
+                        station_rows += 1
 
+        if not station_rows:
+            raise ValueError(f"No YOM station rows found in {source}")
         temporary.replace(target)
         return target
     finally:

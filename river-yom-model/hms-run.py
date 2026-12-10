@@ -69,10 +69,9 @@ try:
 
     print("Updated forecast file '{}' successfully!".format(forecast_file))
 
-except FileNotFoundError:
-    print("Error: File '{}' not found.".format(forecast_file))
 except Exception as e:
     print("An error occurred while updating '{}': {}".format(forecast_file, e))
+    raise
 
 # --- Update Gage File (REVISED CODE) ---
 try:
@@ -150,10 +149,9 @@ try:
 
     print("Updated gage file '{}' successfully!".format(gage_file))
 
-except FileNotFoundError:
-    print("Error: File '{}' not found.".format(gage_file))
 except Exception as e:
     print("An error occurred while updating '{}': {}".format(gage_file, e))
+    raise
 
 # --- Run HEC-HMS Forecast ---
 try:
@@ -164,3 +162,4 @@ try:
     print("Forecast computation completed successfully!")
 except Exception as e:
     print("HEC-HMS execution failed: {}".format(e))
+    raise

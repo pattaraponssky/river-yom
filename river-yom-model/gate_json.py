@@ -137,12 +137,12 @@ try:
     df_filtered.reset_index(drop=True, inplace=True)
 
     if df_filtered.empty:
-        print("⚠️ ไม่มีข้อมูลตั้งแต่วันที่ปัจจุบันเป็นต้นไป ไม่สามารถทำการคำนวณได้")
+        raise ValueError("ไม่มีข้อมูลเปิดบานตั้งแต่เวลา 09:00 ของวันนี้")
     else:
         for config in GATE_CONFIGS:
             process_gate_data(df_filtered, config)
 
 except FileNotFoundError:
-    print(f"❌ ERROR: ไม่พบไฟล์อินพุตที่ {csv_input_path}")
+    raise SystemExit(f"❌ ERROR: ไม่พบไฟล์อินพุตที่ {csv_input_path}")
 except Exception as e:
-    print(f"❌ เกิดข้อผิดพลาดที่ไม่คาดคิด: {e}")
+    raise SystemExit(f"❌ เกิดข้อผิดพลาดขณะคำนวณระยะเปิดบาน: {e}")
