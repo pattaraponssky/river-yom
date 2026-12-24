@@ -98,8 +98,8 @@ const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, lo
                 p: { xs: 1.5, sm: 3 },
                 borderRadius: { xs: 2, sm: 3 },
                 display: 'flex',
-                flexDirection: { xs: 'row', sm: 'column' },
-                alignItems: { xs: 'center', sm: 'stretch' },
+                flexDirection: 'column',
+                alignItems: 'stretch',
                 gap: { xs: 1.25, sm: 2 },
               }}
             >

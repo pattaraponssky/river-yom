@@ -1,3 +1,4 @@
+import MobileStationReadings from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -33,6 +34,7 @@ interface RainData {
   lat: string;
   long: string;
   date: string;
+  datetime?: string | null;
   rain_mm: string;
   rain_sum: string;
 }
@@ -85,17 +87,20 @@ const RainCard: React.FC = () => {
     return () => controller.abort();
   }, []);
 
-  const numberFormat = (value: number | string, decimals = 2) =>
-    parseFloat(value as string).toLocaleString("th-TH", {
+  const numberFormat = (value: number | string | null, decimals = 2) => {
+    const number = parseFloat(String(value ?? '').replace(/,/g, ''));
+    return Number.isFinite(number) ? number.toLocaleString("th-TH", {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
-    });
+    }) : '—';
+  };
 
 
   return (
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
       <Card sx={{ borderRadius: { xs: 2, sm: 3 }, boxShadow: 2 }}>
         <CardHeader
+            disableTypography
           sx={{ px: { xs: 1.5, sm: 2 }, py: { xs: 1.25, sm: 2 }, "& .MuiCardHeader-avatar": { mr: { xs: 1.25, sm: 2 } } }}
           avatar={
             <Avatar
@@ -108,7 +113,7 @@ const RainCard: React.FC = () => {
             />
           }
           title={
-            <Typography
+            <Typography component="h3"
               sx={{
                 fontWeight: "bold",
                 fontSize: { xs: "0.9rem", sm: "1.05rem", md: "1.4rem" },
@@ -199,8 +204,19 @@ const RainCard: React.FC = () => {
             </Grid>
           </Paper>
 
+          <MobileStationReadings label="ข้อมูลสถานีวัดฝน" status={status} stations={dataRain.map(row => ({
+            code: row.sta_code,
+            name: row.name,
+            province: row.province,
+            datetime: row.datetime,
+            metrics: [
+              { label: 'ปริมาณน้ำฝน', value: numberFormat(row.rain_mm), unit: 'มม.' },
+              { label: 'ฝนสะสม', value: row.rain_sum ?? '—', unit: 'มม.' },
+            ],
+          }))} />
+
           {/* ตารางข้อมูลสถานี */}
-          <Card variant="outlined" sx={{ borderRadius: 2,overflow: "auto",  }}>
+          <Card variant="outlined" sx={{ display: { xs: "none", md: "block" }, borderRadius: 2, overflow: "auto" }}>
             <Table size="small" sx={{ minWidth: { xs: 420, md: "100%" } }}>
               <TableHead>
                  <TableRow

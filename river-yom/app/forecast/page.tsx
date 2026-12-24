@@ -1,10 +1,8 @@
-// src/app/dashboard/page.tsx
 'use client';
 
 import '@/app/globals.css';
-import { Container, Box, Typography } from '@mui/material';
-import { formatThaiDay } from '../../lib/utility';
-import { BoxStyle } from '@/theme/style';
+import { Alert, Box, Button, Paper } from '@mui/material';
+import { overviewCard, overviewMenu, overviewPill, WaterOverview } from '../waterOverview';
 import FloatingMenu from '@/components/Dashboard/FloatingMenu';
 import FloodWarningTable from './components/WarningTable';
 import WaterForecastChart from './components/WaterForecastChart';
@@ -14,18 +12,16 @@ import { forecastMenus } from '@/lib/menuFloating';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ForecastSkeleton } from './components/ForecastSkeleton';
-import { Alert } from '@mui/material';
 import { useRasData, forecastStartTs, toTs } from '@/components/hooks/useRasData';
-import { useClientDate } from '@/components/hooks/useClientDate';
 
 // ─── Station ที่ใช้คำนวณ warning table ───────────────────────
 
 const WARNING_STATIONS = ['Y.15', 'Y.16', 'Y.4', 'Y.50', 'Y.64', 'YR.01', 'YR.02', 'YR.03', 'YR.04', 'YR.05', 'YR.06'];
 
-export default function Dashboard() {
+export default function Forecast() {
   const profileSection = useRef<HTMLDivElement>(null);
   const [loadProfile, setLoadProfile] = useState(false);
-  const { today, archive, loading, archiveLoading, error, profile, profileError } = useRasData(1, loadProfile);
+  const { today, archive, loading, archiveLoading, error, profile, profileError } = useRasData(1);
   const forecastLoading = !today && archive.length === 0 && (loading || archiveLoading);
 
   useEffect(() => {
@@ -43,13 +39,12 @@ export default function Dashboard() {
     observer.observe(section);
     return () => observer.disconnect();
   }, []);
-  const clientDate = useClientDate();
+  const tofTs = forecastStartTs(today?.date);
 
   // ─── คำนวณค่า max / peak / trend จาก forecast วันนี้ ────
   const { maxElevations, waterPeaks, waterTrends } = useMemo(() => {
     if (!today) return { maxElevations: {}, waterPeaks: {}, waterTrends: {} };
 
-    const tofTs        = forecastStartTs();
     const tomorrowTofTs = tofTs + 24 * 60 * 60 * 1000;
 
     const futurePoints = today.points.filter(p => toTs(p.time) >= tofTs);
@@ -79,12 +74,11 @@ export default function Dashboard() {
     });
 
     return { maxElevations, waterPeaks, waterTrends };
-  }, [today]);
+  }, [today, tofTs]);
 
   // ─── แปลงข้อมูลสำหรับ LongProfile (forecast วันนี้เท่านั้น) ──
   const forecastLongProfile = useMemo(() => {
     if (!profile) return [];
-    const tofTs = forecastStartTs();
 
     return profile
       .filter(point => toTs(point.time) >= tofTs)
@@ -93,31 +87,30 @@ export default function Dashboard() {
         Date: point.time.replace('T', ' '),
         WaterLevel: point.elevation,
       }));
-  }, [profile]);
+  }, [profile, tofTs]);
 
   // ─── แปลงข้อมูลสำหรับ WaterLevelChart ───────────────────────
   const waterLevelChartData = useMemo(() => {
     if (!today) return [];
-    return today.points.map(p => ({
-      station:   p.station,
-      time:      p.time,
-      elevation: p.elevation,
-    }));
-  }, [today]);
+    return today.points.filter(point => toTs(point.time) >= tofTs);
+  }, [today, tofTs]);
 
   return (
-    <Container maxWidth="xl" sx={{ py: 2 }}>
-      <Typography id="card-daily" gutterBottom sx={{ fontWeight: 'bold', color: 'primary.main',textAlign:{md:"left",xs:"center"},fontSize:{ md:24 , xs:19 }}}>
-        ผลพยากรณ์น้ำโดยแบบจำลองโมเดลลุ่มน้ำ วันที่ {clientDate ? formatThaiDay(clientDate.toString()) : ''}
-      </Typography>
+    <WaterOverview title="ผลพยากรณ์น้ำโดยแบบจำลองลุ่มน้ำ" date={today?.date ?? null}>
+      <Box component="nav" aria-label="เมนูผลพยากรณ์" sx={{ ...overviewMenu, ...overviewCard,
+        bgcolor: 'background.paper', border: 1, borderColor: 'divider' }}>
+        {forecastMenus.map(({ label, targetId }) => (
+          <Button key={targetId} href={`#${targetId}`} variant="outlined" sx={overviewPill}>{label}</Button>
+        ))}
+      </Box>
 
       {error && (
-        <Alert severity="warning" sx={{ mb: 2, fontFamily: 'Prompt' }}>
+        <Alert severity="warning" variant="outlined" sx={{ bgcolor: 'background.paper', fontFamily: 'Prompt' }}>
           {error}
         </Alert>
       )}
 
-      <Box sx={BoxStyle} id="flood-warning">
+      <Paper component="section" variant="outlined" sx={overviewCard} id="flood-warning">
         {loading ? <ForecastSkeleton section="warning" /> : (
           <FloodWarningTable
             maxLevels={maxElevations}
@@ -125,17 +118,17 @@ export default function Dashboard() {
             waterPeaks={waterPeaks}
           />
         )}
-      </Box>
+      </Paper>
 
-      <Box sx={BoxStyle} id="forecast-chart">
+      <Paper component="section" variant="outlined" sx={overviewCard} id="forecast-chart">
         {forecastLoading ? <ForecastSkeleton section="forecast" /> : (
           today || archive.length > 0
             ? <WaterForecastChart today={today} archive={archive} />
             : <Alert severity="info">ยังไม่มีข้อมูลสำหรับกราฟพยากรณ์</Alert>
         )}
-      </Box>
+      </Paper>
 
-      <Box sx={BoxStyle} id="profile-chart" ref={profileSection}>
+      <Paper component="section" variant="outlined" sx={overviewCard} id="profile-chart" ref={profileSection}>
         {profileError ? <Alert severity="warning">โหลดข้อมูลรูปตัดตามยาวไม่สำเร็จ</Alert> : (
           !loadProfile || profile === null ? <ForecastSkeleton section="profile" /> : (
             forecastLongProfile.length
@@ -143,17 +136,17 @@ export default function Dashboard() {
               : <Alert severity="info">ยังไม่มีข้อมูลพยากรณ์สำหรับรูปตัดตามยาว</Alert>
           )
         )}
-      </Box>
+      </Paper>
 
-      <Box sx={BoxStyle} id="water-level">
+      <Paper component="section" variant="outlined" sx={overviewCard} id="water-level">
         {loading ? <ForecastSkeleton section="station" /> : (
-          today ? <WaterLevelChart data={waterLevelChartData} /> : (
+          waterLevelChartData.length ? <WaterLevelChart data={waterLevelChartData} /> : (
             <Alert severity="info">ยังไม่มีข้อมูลระดับน้ำรายชั่วโมง</Alert>
           )
         )}
-      </Box>
+      </Paper>
 
       <FloatingMenu menus={forecastMenus} />
-    </Container>
+    </WaterOverview>
   );
 }

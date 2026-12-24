@@ -240,8 +240,8 @@ const FloodWarningTable: React.FC<FloodWarningTableProps> = ({ maxLevels, waterT
       "ระดับตลิ่ง (ม.รทก.)",
       "ระดับน้ำปัจจุบัน (ม.รทก.)",
       "สูง/ต่ำ (ม.) ระดับตลิ่ง",
-      "ระดับน้ำสูงสุด 7 วัน (ม.รทก.)",
-      "เริ่มสูงกว่าตลิ่ง / วันที่น้ำสูงสุด 7 วัน",
+      "ระดับน้ำสูงสุดช่วงพยากรณ์ (ม.รทก.)",
+      "เริ่มสูงกว่าตลิ่ง / วันที่น้ำสูงสุด",
       "แนวโน้ม",
     ];
 
@@ -386,7 +386,7 @@ const FloodWarningTable: React.FC<FloodWarningTableProps> = ({ maxLevels, waterT
               <span style={{ color: "red" }}>สูง</span>/<span style={{ color: "green" }}>ต่ำ</span> (ม.)<br />ระดับตลิ่ง
             </TableCell>
             <TableCell sx={HeaderCellStyle} colSpan={3}>
-              ระดับน้ำสูงสุด 7 วัน<br />(ม.รทก.)
+              ระดับน้ำสูงสุดช่วงพยากรณ์<br />(ม.รทก.)
             </TableCell>
           </TableRow>
 

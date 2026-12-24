@@ -60,13 +60,13 @@ export function thaiTodayYMD(): string {
 }
 
 /** จุดเริ่ม forecast = 08:00 ของวันนี้ (เวลาไทย) */
-export function forecastStartTs(): number {
-  return toTs(`${thaiTodayYMD()}T08:00:00`);
+export function forecastStartTs(date = thaiTodayYMD()): number {
+  return toTs(`${date}T08:00:00`);
 }
 
 /** สร้าง array ของวันที่ย้อนหลัง n วัน (เวลาไทย) รูปแบบ "YYYY-MM-DD" เรียง เก่า → ใหม่ */
-function pastDates(n: number): string[] {
-  const base = new Date(`${thaiTodayYMD()}T00:00:00Z`);
+function pastDates(date: string, n: number): string[] {
+  const base = new Date(`${date}T00:00:00Z`);
   return Array.from({ length: n }, (_, i) => {
     const d = new Date(base);
     d.setUTCDate(d.getUTCDate() - (i + 1));
@@ -91,7 +91,7 @@ function parseDateString(raw: string | undefined): string | null {
 }
 
 /** parse CSV text → WaterLevelPoint[] */
-function parseCsv(csvText: string, scope: "stations" | "full" | "profile"): WaterLevelPoint[] {
+function parseCsv(csvText: string, scope: "stations" | "full"): WaterLevelPoint[] {
   const result = Papa.parse<Record<string, string>>(csvText, {
     header:          true,
     skipEmptyLines:  true,
@@ -108,7 +108,6 @@ function parseCsv(csvText: string, scope: "stations" | "full" | "profile"): Wate
       if (!Number.isFinite(crossSection) || !Number.isFinite(elevation)) return null;
       const station = CROSS_TO_STATION.get(crossSection) ?? '';
       if (scope === 'stations' && !station) return null;
-      if (scope === 'profile' && river !== 'YOM') return null;
 
       const time = parseDateString(row['Date']);
       if (!time) return null;
@@ -117,22 +116,44 @@ function parseCsv(csvText: string, scope: "stations" | "full" | "profile"): Wate
     .filter((p): p is WaterLevelPoint => p !== null);
 }
 
-async function fetchCsv(url: string, signal: AbortSignal, scope: 'stations' | 'full' | 'profile') {
+async function fetchCsv(url: string, signal: AbortSignal, scope: 'stations' | 'full') {
   try {
-    const res = await fetch(url, { cache: 'no-store', signal });
-    if (!res.ok) return null;
-    const points = parseCsv(await res.text(), scope);
-    return points.length ? points : null;
+    const response = await fetch(url, { cache: 'no-store', signal });
+    if (!response.ok) return null;
+    const points = parseCsv(await response.text(), scope);
+    return points.length ? { points, lastModified: response.headers.get('Last-Modified') } : null;
   } catch {
     return null;
   }
 }
 
+function currentRunDate(points: WaterLevelPoint[], lastModified: string | null) {
+  let first = points[0].time;
+  let last = first;
+  for (const { time } of points) {
+    if (time < first) first = time;
+    if (time > last) last = time;
+  }
+
+  // hec_ras_run.py runs from 07:00 seven days before the issue date to 06:00 six days after.
+  if (first.endsWith('T07:00:00') && last.endsWith('T06:00:00')) {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const fromStart = new Date(toTs(first) + 7 * dayMs).toISOString().slice(0, 10);
+    const fromEnd = new Date(toTs(last) - 6 * dayMs).toISOString().slice(0, 10);
+    if (fromStart === fromEnd) return fromStart;
+  }
+
+  const modified = lastModified ? new Date(lastModified) : null;
+  return modified && Number.isFinite(modified.getTime())
+    ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(modified)
+    : thaiTodayYMD();
+}
+
 const rasPath = `${Path_URL}/ras-output`;
 const currentCsv = `${rasPath}/output_ras.csv`;
-const stationCsv = (date: string) => `${rasPath}/archive/output_ras_stations_${date}.csv`;
+const archiveCsv = (date: string) => `${rasPath}/archive/output_ras_${date}.csv`;
 
-export function useRasData(archiveDays = 3, loadProfile = false): RasData {
+export function useRasData(archiveDays = 3): RasData {
   const [today, setToday] = useState<ForecastSnapshot | null>(null);
   const [archive, setArchive] = useState<ForecastSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -144,7 +165,6 @@ export function useRasData(archiveDays = 3, loadProfile = false): RasData {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const date = thaiTodayYMD();
 
     setLoading(true);
     setArchiveLoading(true);
@@ -154,55 +174,31 @@ export function useRasData(archiveDays = 3, loadProfile = false): RasData {
     setProfile(null);
     setProfileError(false);
 
-    async function loadToday() {
-      let points = await fetchCsv(stationCsv(date), signal, 'stations');
+    async function load() {
+      const current = await fetchCsv(currentCsv, signal, 'full');
       if (signal.aborted) return;
-      if (!points) {
-        const full = await fetchCsv(currentCsv, signal, 'full');
-        if (signal.aborted) return;
-        points = full?.filter(point => point.station) ?? null;
-        setProfile(full?.filter(point => point.river === 'YOM') ?? []);
-        setProfileError(!full);
-      }
 
-      setToday(points?.length ? { date, points } : null);
-      setError(points?.length ? null : 'ไม่พบข้อมูลพยากรณ์ของสถานีวันนี้');
+      const date = current ? currentRunDate(current.points, current.lastModified) : thaiTodayYMD();
+      const stations = current?.points.filter(point => point.station) ?? [];
+      const profile = current?.points.filter(point => point.river === 'YOM') ?? [];
+      setToday(stations.length ? { date, points: stations } : null);
+      setError(stations.length ? null : 'ไม่พบข้อมูลพยากรณ์ของสถานีในไฟล์ RAS รอบล่าสุด');
+      setProfile(profile);
+      setProfileError(!current);
       setLoading(false);
-    }
 
-    const todayRequest = loadToday();
-
-    async function loadArchive() {
-      const snapshots = await Promise.all(pastDates(archiveDays).map(async date => {
-        let points = await fetchCsv(stationCsv(date), signal, 'stations');
-        if (!points && !signal.aborted) await todayRequest;
-        if (!points && !signal.aborted) {
-          points = await fetchCsv(`${rasPath}/archive/output_ras_${date}.csv`, signal, 'stations');
-        }
-        return points ? { date, points } : null;
+      const snapshots = await Promise.all(pastDates(date, archiveDays).map(async date => {
+        const result = await fetchCsv(archiveCsv(date), signal, 'stations');
+        return result ? { date, points: result.points } : null;
       }));
-      if (!signal.aborted) {
-        setArchive(snapshots.filter((snapshot): snapshot is ForecastSnapshot => snapshot !== null));
-        setArchiveLoading(false);
-      }
+      if (signal.aborted) return;
+      setArchive(snapshots.filter((snapshot): snapshot is ForecastSnapshot => snapshot !== null));
+      setArchiveLoading(false);
     }
 
-    void loadArchive();
+    void load();
     return () => controller.abort();
   }, [archiveDays]);
-
-  const needsProfile = loadProfile && !loading && profile === null;
-  useEffect(() => {
-    if (!needsProfile) return;
-
-    const controller = new AbortController();
-    fetchCsv(currentCsv, controller.signal, 'profile').then(points => {
-      if (controller.signal.aborted) return;
-      setProfile(points ?? []);
-      setProfileError(!points);
-    });
-    return () => controller.abort();
-  }, [needsProfile]);
 
   return { today, archive, loading, archiveLoading, error, profile, profileError };
 }

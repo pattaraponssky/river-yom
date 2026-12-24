@@ -1,3 +1,4 @@
+import MobileStationReadings from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -25,6 +26,7 @@ interface FlowData {
   sta_code: string;
   sta_name: string;
   province: string;
+  datetime?: string | null;
   wl: number;
   discharge: number;
 }
@@ -67,6 +69,7 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
           sta_code: d.sta_code,
           sta_name: d.sta_name,
           province: d.province,
+          datetime: d.datetime,
           wl: parseFloat(d.wl),
           discharge: parseFloat(d.discharge),
         }));
@@ -93,6 +96,7 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
       <Card sx={{ borderRadius: { xs: 2, sm: 3 }, boxShadow: 2 }}>
          <CardHeader
+            disableTypography
             sx={{ px: { xs: 1.5, sm: 2 }, py: { xs: 1.25, sm: 2 }, "& .MuiCardHeader-avatar": { mr: { xs: 1.25, sm: 2 } } }}
             avatar={
               <Avatar
@@ -105,7 +109,7 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
               />
             }
             title={
-              <Typography
+              <Typography component="h3"
                 sx={{
                   fontWeight: "bold",
                   fontSize: { xs: "0.9rem", sm: "1.05rem", md: "1.4rem" },
@@ -193,9 +197,20 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
             </Grid>
           </Paper>
 
+          <MobileStationReadings label="ข้อมูลสถานีวัดน้ำท่า" status={status} stations={data.map(flow => ({
+            code: flow.sta_code,
+            name: flow.sta_name,
+            province: flow.province,
+            datetime: flow.datetime,
+            metrics: [
+              { label: 'ระดับน้ำ', value: numberFormat(flow.wl), unit: 'ม.รทก.' },
+              { label: 'อัตราการไหล', value: numberFormat(flow.discharge), unit: 'ลบ.ม./วินาที' },
+            ],
+          }))} />
+
           {/* Table */}
       
-           <Card variant="outlined" sx={{ borderRadius: 2, overflow: "auto",  }}>
+           <Card variant="outlined" sx={{ display: { xs: "none", md: "block" }, borderRadius: 2, overflow: "auto" }}>
             <Table size="small" sx={{ minWidth: { xs: 520, md: "100%" } }}>
               <TableHead>
                 <TableRow

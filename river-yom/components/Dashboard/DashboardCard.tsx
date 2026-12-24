@@ -80,8 +80,8 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
             sx={{
               p: { xs: 1.5, sm: 3 },
               display: 'flex',
-              flexDirection: { xs: 'row', sm: 'column' },
-              alignItems: { xs: 'center', sm: 'stretch' },
+              flexDirection: 'column',
+              minWidth: 0,
               gap: { xs: 1.25, sm: 0 },
               height: '100%',
             }}
@@ -127,7 +127,8 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                     fontWeight: 700,
                     color: textColor,
                     lineHeight: 1.2,
-                    fontSize: { xs: '0.82rem', sm: '1.2rem' }
+                    fontSize: { xs: '0.95rem', sm: '1.2rem' },
+                    overflowWrap: 'anywhere'
                   }}
                 >
                   {title}
@@ -138,7 +139,8 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                     color: theme.palette.text.secondary,
                     fontFamily: 'Prompt, sans-serif',
                     fontWeight: 500,
-                    fontSize: { xs: '0.68rem', sm: '0.95rem' }
+                    fontSize: { xs: '0.8rem', sm: '0.95rem' },
+                    overflowWrap: 'anywhere'
                   }}
                 >
                   {subTitle}
@@ -151,14 +153,16 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
               sx={{
                 mt: { xs: 0, sm: 'auto' },
                 flexShrink: 0,
-                textAlign: { xs: 'right', sm: 'left' },
+                minWidth: 0,
+                overflowWrap: 'anywhere',
               }}
             >
               <Stack
                 direction="row"
-                spacing={{ xs: 0.5, sm: 1 }}
+                useFlexGap
+                spacing={{ xs: 0.75, sm: 1 }}
                 alignItems="baseline"
-                justifyContent={{ xs: 'flex-end', sm: 'flex-start' }}
+                flexWrap="wrap"
               >
                 <Typography
                   variant="h4"
@@ -168,7 +172,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                     color: accentColor,
                     fontFamily: 'Prompt, sans-serif',
                     lineHeight: 1,
-                    fontSize: { xs: '1.35rem', sm: '2.125rem' },
+                    fontSize: { xs: '1.55rem', sm: '2.125rem' },
                   }}
                 >
                   {value_data}
@@ -180,9 +184,8 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                     color: theme.palette.text.secondary,
                     fontWeight: 500,
                     fontFamily: 'Prompt, sans-serif',
-                    fontSize: { xs: '0.65rem', sm: '1rem' },
+                    fontSize: { xs: '0.8rem', sm: '1rem' },
                     lineHeight: { xs: 1.1, sm: 1.5 },
-                    maxWidth: { xs: 72, sm: 'none' },
                   }}
                 >
                   {unit_data}
@@ -190,17 +193,17 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
               </Stack>
 
               {comparison && (
-                <Box sx={{ justifyContent: { xs: 'flex-end', sm: 'flex-start' }, position: 'relative', zIndex: 2, pointerEvents: 'none', '& button': { pointerEvents: 'auto' } }}>
+                <Box sx={{ position: 'relative', zIndex: 2, pointerEvents: 'none',
+                  '& button': { pointerEvents: 'auto', minHeight: { xs: 36, sm: 'auto' } } }}>
                   {comparison}
                 </Box>
               )}
 
               {/* ข้อมูลรอง (value + unit) */}
-              <Stack
+              {(value || unit) && <Stack
                 direction="row"
                 spacing={{ xs: 0.5, sm: 1 }}
                 alignItems="center"
-                justifyContent={{ xs: 'flex-end', sm: 'flex-start' }}
                 sx={{ mt: 0.25 }}
               >
                 <Typography
@@ -224,7 +227,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                 >
                   {unit}
                 </Typography>
-              </Stack>
+              </Stack>}
             </Box>
           </Box>
         </Paper>

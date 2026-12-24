@@ -1,3 +1,4 @@
+import MobileStationReadings from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import React, { useEffect, useState } from "react";
 import {
@@ -97,6 +98,13 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
 
   const today = thaiTodayYMD();
 
+  function comparison(tele: TeleData, metric: 'wl' | 'discharge') {
+    const yesterday = tele.datetime?.slice(0, 10) === today ? previous[tele.sta_code] : undefined;
+    return <StationReadingChange value={tele[metric]} previous={yesterday?.[metric]}
+      history={{ type: 'tele', metric, stationCode: tele.sta_code, currentTime: tele.datetime, previousTime: yesterday?.datetime }}
+      unit={metric === 'wl' ? 'ม.' : 'ลบ.ม./วินาที'} compact />;
+  }
+
   return (
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
       <Card sx={{ borderRadius: { xs: 2, sm: 3 }, boxShadow: 2 }}>
@@ -113,6 +121,7 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
                 }}
             />
             <Typography 
+               component="h3"
                sx={{ fontWeight: "bold", fontSize: { xs: "0.9rem", sm: "1.05rem", md: "1.4rem" }, fontFamily: "Prompt" }}
             >
               สถานีติดตั้งโครงการพื้นที่ฝั่งขวาแม่น้ำยม
@@ -215,10 +224,22 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
             </Grid>
           </Paper>
 
+          <MobileStationReadings label="ข้อมูลสถานีโทรมาตร" status={status} stations={data.map(tele => ({
+            code: tele.sta_code,
+            name: tele.sta_name,
+            datetime: tele.datetime,
+            metrics: [
+              { label: 'ระดับน้ำ', value: numberFormat(tele.wl), unit: 'ม.รทก.', comparison: comparison(tele, 'wl') },
+              { label: 'อัตราการไหล', value: numberFormat(tele.discharge), unit: 'ลบ.ม./วินาที', comparison: comparison(tele, 'discharge') },
+              { label: 'ปริมาณน้ำฝน', value: numberFormat(tele.rain_mm), unit: 'มม.' },
+            ],
+          }))} />
+
           {/* Table */}
           <TableContainer
             component={Paper}
             sx={{
+              display: { xs: "none", md: "block" },
               borderRadius: 2,
               boxShadow: 1,
             }}
@@ -262,25 +283,21 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
 
               <TableBody aria-busy={status === "loading"}>
                 <DashboardTableStatus columns={5} loading={status === "loading"} error={status === "error"} empty={data.length === 0} />
-                {data.map(tele => {
-                  const yesterday = tele.datetime?.slice(0, 10) === today ? previous[tele.sta_code] : undefined;
-                  const history = { type: 'tele' as const, stationCode: tele.sta_code, currentTime: tele.datetime, previousTime: yesterday?.datetime };
-                  return (
+                {data.map(tele => (
                     <TableRow key={tele.sta_code} hover>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem",whiteSpace: "nowrap",}}}>{tele.sta_name}</TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}}>{tele.sta_code}</TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"1.4rem",xs:"1.2rem"}}} align="center" style={{ justifyContent: 'center' }}>
                         {numberFormat(tele.wl, 2)}
-                        <StationReadingChange value={tele.wl} previous={yesterday?.wl} history={{ ...history, metric: 'wl' }} unit="ม." compact />
+                        {comparison(tele, 'wl')}
                       </TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"1.4rem",xs:"1.2rem"}}} align="center" style={{ justifyContent: 'center' }}>
                         {numberFormat(tele.discharge, 2)}
-                        <StationReadingChange value={tele.discharge} previous={yesterday?.discharge} history={{ ...history, metric: 'discharge' }} unit="ลบ.ม./วินาที" compact />
+                        {comparison(tele, 'discharge')}
                       </TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}} align="center">{numberFormat(tele.rain_mm, 2)}</TableCell>
                     </TableRow>
-                  );
-                })}
+                ))}
               </TableBody>
             </Table>
           </TableContainer>

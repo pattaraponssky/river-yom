@@ -3,13 +3,13 @@
 
 import React, { useState, useMemo } from 'react';
 import {
-  Card, Box, Typography, Grid,
-  ToggleButton, ToggleButtonGroup, useTheme,
+  Paper, Box, Typography, Grid, MenuItem, Select, Stack,
+  ToggleButton, useTheme,
 } from '@mui/material';
 import { ApexOptions } from 'apexcharts';
 import dynamic from 'next/dynamic';
 import { ForecastPlotSkeleton, ForecastSkeleton } from './ForecastSkeleton';
-import { titleStyle } from '@/theme/style';
+import { overviewMenu, overviewPill, waterTone } from '../../waterOverview';
 import { ForecastSnapshot, WaterLevelPoint, toTs, forecastStartTs } from '@/components/hooks/useRasData';
 import { TELE_WARN_LEVELS, getWarnLevel } from '@/lib/warnLevels';
 
@@ -23,6 +23,7 @@ interface Props {
 }
 
 type ViewMode = 'all' | 'single';
+type ChartPeriod = 'full' | 'history' | 'forecast';
 interface StationMetaData {
   staCode:  string;
   location: string;
@@ -78,13 +79,18 @@ function buildThresholdMap(): Map<string, ThresholdData> {
 const THRESHOLD_MAP = buildThresholdMap();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const YESTERDAY_COLOR = '#90A4AE';
+const MODEL_HISTORY_LABEL = 'ค่าระดับน้ำย้อนหลังจากแบบจำลอง';
+const CURRENT_FORECAST_LABEL = 'พยากรณ์รอบล่าสุด';
+const SERIES_COLORS = ['#1E88E5', '#66BB6A', '#90A4AE'];
+const modelDateTime = new Intl.DateTimeFormat('th-TH', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC', hourCycle: 'h23',
+});
 const stations = STATION_META.map(meta => meta.staCode);
 
 function stationPoints(points: WaterLevelPoint[], station: string, start: number, end: number) {
   return points
     .filter(point => point.station === station)
-    .map(point => ({ x: toTs(point.time), y: Number(point.elevation.toFixed(2)) }))
+    .map(point => ({ x: toTs(point.time), y: point.elevation }))
     .filter(point => point.x >= start && point.x < end)
     .sort((a, b) => a.x - b.x);
 }
@@ -96,7 +102,7 @@ function buildOptions(
   allSeriesData: { x: number; y: number }[],
   isDark: boolean,
   tofTs: number,
-  historyStart: number,
+  range: { min: number; max?: number },
 ): ApexOptions {
   const thr      = THRESHOLD_MAP.get(stationCode);
   const vals     = allSeriesData.map(d => d.y);
@@ -125,23 +131,20 @@ function buildOptions(
 
   return {
     chart: {
-      background: isDark ? '#1e2533' : '#f8fafc',
+      background: 'transparent',
       fontFamily: 'Prompt',
       foreColor:  isDark ? '#e2e8f0' : '#334155',
       type:    'line',
       height:  420,
-      zoom:    { enabled: false },
+      zoom:    { enabled: false, allowMouseWheelZoom: false },
       toolbar: { show: true },
     },
-    title: {
-      text:  `สถานี ${stationCode}${thr?.location ? ` – ${thr.location}` : ''}`,
-      align: 'center',
-      style: { fontSize: '16px', fontWeight: 700 },
-    },
+    theme: { mode: isDark ? 'dark' : 'light' },
+    grid: { borderColor: waterTone('slate', isDark ? 'dark' : 'light').border },
     xaxis: {
       type: 'datetime',
-      min: historyStart,
-      labels: { format: 'dd MMM HH:mm', datetimeUTC: true },
+      ...range,
+      labels: { format: 'dd MMM', datetimeUTC: true, hideOverlappingLabels: true },
     },
     yaxis: {
       min: Math.max(0, minData - 0.2),
@@ -161,7 +164,8 @@ function buildOptions(
       }],
       yaxis: yAnnotations,
     },
-    legend: { show: true, position: 'top' },
+    legend: { show: false },
+    responsive: [{ breakpoint: 600, options: { chart: { toolbar: { show: false } }, xaxis: { tickAmount: 4 } } }],
   };
 }
 
@@ -171,12 +175,11 @@ const WaterForecastChart: React.FC<Props> = ({ today, archive }) => {
   const theme  = useTheme();
   const isDark = theme.palette.mode === 'dark';
 
-  const [viewMode,         setViewMode]         = useState<ViewMode>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [period, setPeriod] = useState<ChartPeriod>('full');
   const [selectedStation,  setSelectedStation]  = useState<string>('YR.05');
 
-  const tofTs = forecastStartTs();
-
-  const historyStart = tofTs - 7 * DAY_MS;
+  const tofTs = forecastStartTs(today?.date);
   const yesterdayTofTs = tofTs - DAY_MS;
   const yesterdayDate = new Date(yesterdayTofTs).toISOString().slice(0, 10);
   const yesterday = archive.find(snapshot => snapshot.date === yesterdayDate);
@@ -184,172 +187,134 @@ const WaterForecastChart: React.FC<Props> = ({ today, archive }) => {
   const allSeriesMap = useMemo(() => {
     return Object.fromEntries(stations.map(station => {
       const todayPoints = today?.points ?? [];
-      const observed = stationPoints(todayPoints, station, historyStart, tofTs);
+      const modelHistory = stationPoints(todayPoints, station, -Infinity, tofTs);
       const forecast = stationPoints(todayPoints, station, tofTs, Infinity);
       const previousForecast = stationPoints(
         yesterday?.points ?? [], station, yesterdayTofTs, Infinity,
       );
 
       const series = [
-        { name: 'ค่าตรวจวัดจริง', data: observed, color: '#1E88E5' },
-        { name: 'ค่าพยากรณ์ (วันนี้)', data: forecast, color: '#66BB6A' },
+        { name: MODEL_HISTORY_LABEL, data: modelHistory },
+        { name: CURRENT_FORECAST_LABEL, data: forecast },
       ];
       if (previousForecast.length) {
-        series.push({ name: 'ค่าพยากรณ์ (เมื่อวาน)', data: previousForecast, color: YESTERDAY_COLOR });
+        series.push({ name: `พยากรณ์รอบ ${yesterdayDate}`, data: previousForecast });
       }
 
       return [station, series];
     }));
-  }, [today, yesterday, historyStart, yesterdayTofTs, tofTs]);
+  }, [today, yesterday, yesterdayDate, yesterdayTofTs, tofTs]);
 
-  const hasYesterdayForecast = Object.values(allSeriesMap).some(series => series.length === 3);
+  const graphSeries = Object.values(allSeriesMap);
+  const hasYesterdayForecast = graphSeries.some(series => series.length === 3);
+  const { firstPoint, lastPoint, latestForecastEnd } = useMemo(() => {
+    let firstPoint = tofTs;
+    let lastPoint = tofTs;
+    let latestForecastEnd = -Infinity;
+    for (const series of Object.values(allSeriesMap)) {
+      for (const { data } of series) {
+        if (!data.length) continue;
+        firstPoint = Math.min(firstPoint, data[0].x);
+        lastPoint = Math.max(lastPoint, data[data.length - 1].x);
+      }
+      const forecast = series[1].data;
+      if (forecast.length) latestForecastEnd = Math.max(latestForecastEnd, forecast[forecast.length - 1].x);
+    }
+    return { firstPoint, lastPoint, latestForecastEnd };
+  }, [allSeriesMap, tofTs]);
 
-  function buildStrokeOptions(seriesCount: number): ApexOptions['stroke'] {
-    return {
-      width: [5, 5, ...Array(seriesCount - 2).fill(2.5)],
-      curve: 'smooth',
-      dashArray: [0, 8, ...Array(seriesCount - 2).fill(5)],
+  const range = {
+    min: period === 'forecast' ? tofTs : firstPoint,
+    max: period === 'history' ? tofTs : lastPoint,
+  };
+
+  function stationChart(code: string, height: number) {
+    const series = allSeriesMap[code];
+    const info = THRESHOLD_MAP.get(code);
+    const options: ApexOptions = {
+      ...buildOptions(code, series.flatMap(item => item.data), isDark, tofTs, range),
+      colors: SERIES_COLORS.slice(0, series.length),
+      stroke: { width: [3, 3, 2], curve: 'smooth', dashArray: [0, 8, 4] },
     };
+
+    return (
+      <Paper component="figure" variant="outlined" sx={{ m: 0, p: { xs: 0.75, sm: 1.5 }, minWidth: 0,
+        borderRadius: 3, bgcolor: waterTone('blue', theme.palette.mode).tint }}>
+        <Typography component="figcaption" variant="body2" fontWeight={700} sx={{ px: 0.75, pt: 0.75 }}>
+          สถานี {code}{info?.location && ` · ${info.location}`}
+        </Typography>
+        {period !== 'forecast' && series[0].data.length === 0 && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 0.75 }}>
+            ไม่มีข้อมูลแบบจำลองในช่วงย้อนหลัง
+          </Typography>
+        )}
+        <ReactApexChart options={options} series={series} type="line" height={height} />
+      </Paper>
+    );
   }
 
-  // ─── Render ───────────────────────────────────────────────────
   if (!today && archive.length === 0) return <ForecastSkeleton section="forecast" />;
 
   return (
-    <Box>
-
-      {/* Header */}
-      <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'center', justifyContent: { xs: 'center', md: 'space-between' }, flexWrap: 'wrap', gap: 2, mb: 2 }}>
-        <Typography sx={{ fontWeight: 'bold', ...titleStyle, color: '#28378B' }}>
-          ผลการพยากรณ์ระดับน้ำ 7 วัน ล่วงหน้า
+    <Stack spacing={1.5} sx={{ minWidth: 0 }}>
+      <Box>
+        <Typography component="h2" sx={{ fontWeight: 700, fontSize: { xs: '1.05rem', md: '1.25rem' } }}>
+          ผลการพยากรณ์ระดับน้ำ
         </Typography>
+        <Typography variant="body2" color="text.secondary">
+          ระดับน้ำ (ม.รทก.) · รอบพยากรณ์เริ่มเวลา 08:00 น. (TOF)
+          {Number.isFinite(latestForecastEnd) && ` · ข้อมูลถึง ${modelDateTime.format(latestForecastEnd)} น.`}
+        </Typography>
+      </Box>
 
-        <ToggleButtonGroup
-          value={viewMode}
-          exclusive
-          onChange={(_, v) => v && setViewMode(v)}
-          size="small"
-        >
-          <ToggleButton value="all"    sx={{ fontFamily: 'Prompt', fontSize: '0.8rem' }}>แสดงทั้งหมด</ToggleButton>
-          <ToggleButton value="single" sx={{ fontFamily: 'Prompt', fontSize: '0.8rem' }}>เลือกรายสถานี</ToggleButton>
-        </ToggleButtonGroup>
-
-        {/* Legend */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Box sx={{ width: 36, height: 3, bgcolor: '#1E88E5', borderRadius: 99 }} />
-            <Typography sx={{ fontFamily: 'Prompt', fontSize: '0.8rem' }}>ค่าตรวจวัดจริง</Typography>
-          </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Box sx={{ width: 36, height: 0, borderTop: '3px dashed #66BB6A', borderRadius: 99 }} />
-            <Typography sx={{ fontFamily: 'Prompt', fontSize: '0.8rem' }}>พยากรณ์ (วันนี้)</Typography>
-          </Box>
-          {hasYesterdayForecast && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-              <Box sx={{ width: 36, height: 0, borderTop: `2px dashed ${YESTERDAY_COLOR}` }} />
-              <Typography sx={{ fontFamily: 'Prompt', fontSize: '0.8rem' }}>
-                พยากรณ์ {yesterdayDate}
-              </Typography>
-            </Box>
-          )}
+      <Box sx={{ ...overviewMenu, alignItems: 'center', justifyContent: 'space-between' }}>
+        <Box role="group" aria-label="การแสดงกราฟสถานี" sx={overviewMenu}>
+          {([{ value: 'all', label: 'แสดงทั้งหมด' }, { value: 'single', label: 'เลือกรายสถานี' }] as const).map(item => (
+            <ToggleButton key={item.value} value={item.value} selected={item.value === viewMode}
+              size="small" onChange={() => setViewMode(item.value)} sx={overviewPill}>{item.label}</ToggleButton>
+          ))}
+        </Box>
+        <Box role="group" aria-label="ช่วงเวลาของกราฟ" sx={overviewMenu}>
+          {([
+            { value: 'full', label: 'ทั้งหมด' }, { value: 'history', label: 'ย้อนหลัง' },
+            { value: 'forecast', label: 'ช่วงพยากรณ์' },
+          ] as const).map(item => (
+            <ToggleButton key={item.value} value={item.value} selected={item.value === period}
+              size="small" onChange={() => setPeriod(item.value)} sx={overviewPill}>{item.label}</ToggleButton>
+          ))}
         </Box>
       </Box>
 
-      {/* ── โหมดแสดงทั้งหมด ── */}
-      {viewMode === 'all' && (
-        <Grid container spacing={2}>
-          {stations.map(code => {
-            const series      = allSeriesMap[code];
-            const allData     = series.flatMap(s => s.data);
-            const baseOptions = buildOptions(code, allData, isDark, tofTs, historyStart);
-            const options: ApexOptions = {
-              ...baseOptions,
-              stroke: buildStrokeOptions(series.length),
-              colors: series.map(s => s.color),
-            };
+      <Box aria-label="คำอธิบายเส้นกราฟ" sx={{ ...overviewMenu, alignItems: 'center', columnGap: 2,
+        bgcolor: waterTone('blue', theme.palette.mode).tint, px: 1.25, py: 1, borderRadius: 2 }}>
+        {[MODEL_HISTORY_LABEL, CURRENT_FORECAST_LABEL, ...(hasYesterdayForecast ? [`พยากรณ์รอบ ${yesterdayDate}`] : [])].map((label, index) => (
+          <Stack key={label} direction="row" alignItems="center" spacing={0.75}>
+            <Box aria-hidden sx={{ width: 27, borderTop: `${index === 2 ? 2 : 3}px ${index ? 'dashed' : 'solid'} ${SERIES_COLORS[index]}` }} />
+            <Typography variant="caption">{label}</Typography>
+          </Stack>
+        ))}
+      </Box>
 
-            return (
-              <Grid size={{ xs: 12, sm: 6, md: 4 }} key={code}>
-                <Card sx={{ borderRadius: 2, boxShadow: 2, p: 1 }}>
-                  <ReactApexChart
-                    options={options}
-                    series={series.map(s => ({ name: s.name, data: s.data }))}
-                    type="line"
-                    height={380}
-                  />
-                </Card>
-              </Grid>
-            );
-          })}
+      {viewMode === 'all' ? (
+        <Grid container spacing={{ xs: 1.25, md: 2 }}>
+          {stations.map(code => (
+            <Grid size={{ xs: 12, sm: 6, lg: 4 }} sx={{ minWidth: 0 }} key={code}>
+              {stationChart(code, 350)}
+            </Grid>
+          ))}
         </Grid>
-      )}
-
-      {/* ── โหมดเลือกรายสถานี ── */}
-      {viewMode === 'single' && (
+      ) : (
         <>
-          {/* Station selector cards */}
-          <Grid container spacing={1.5} sx={{ mb: 3 }}>
-            {stations.map(code => {
-              const info       = THRESHOLD_MAP.get(code);
-              const isSelected = selectedStation === code;
-              return (
-                <Grid size={{ xs: 6, sm: 4, md: 4 }} key={code}>
-                  <Card
-                    onClick={() => setSelectedStation(code)}
-                    sx={{
-                      cursor:     'pointer',
-                      transition: 'all 0.2s',
-                      border:     isSelected ? '2px solid #1976d2' : '0.5px solid',
-                      borderColor: isSelected ? '#1976d2' : 'divider',
-                      bgcolor:    isSelected ? (isDark ? '#1e3a5f' : '#E6F1FB') : 'background.paper',
-                      boxShadow:  isSelected ? 4 : 1,
-                      '&:hover':  { transform: 'translateY(-2px)', boxShadow: 4 },
-                      p: 2,
-                      textAlign: 'center',
-                    }}
-                  >
-                    <Typography fontFamily="Prompt" fontWeight={700} fontSize="1rem">{code}</Typography>
-                    {info?.location && (
-                      <Typography fontFamily="Prompt" variant="body2" color="text.secondary" fontSize="0.8rem">
-                        {info.location}
-                      </Typography>
-                    )}
-                    {info?.tambon && (
-                      <Typography fontFamily="Prompt" variant="caption" color="text.disabled" fontSize="0.7rem">
-                        {info.tambon}
-                      </Typography>
-                    )}
-                  </Card>
-                </Grid>
-              );
-            })}
-          </Grid>
-
-          {/* Single chart */}
-          {(() => {
-            const series      = allSeriesMap[selectedStation];
-            const allData     = series.flatMap(s => s.data);
-            const baseOptions = buildOptions(selectedStation, allData, isDark, tofTs, historyStart);
-            const options: ApexOptions = {
-              ...baseOptions,
-              stroke: buildStrokeOptions(series.length),
-              colors: series.map(s => s.color),
-            };
-
-            return (
-              <Card sx={{ borderRadius: 2, boxShadow: 2 }}>
-                <ReactApexChart
-                  options={options}
-                  series={series.map(s => ({ name: s.name, data: s.data }))}
-                  type="line"
-                  height={440}
-                />
-              </Card>
-            );
-          })()}
+          <Select size="small" value={selectedStation} onChange={event => setSelectedStation(event.target.value)}
+            inputProps={{ 'aria-label': 'เลือกสถานีพยากรณ์' }} sx={{ ...overviewPill, px: 0, width: { xs: '100%', sm: 'auto' }, alignSelf: 'flex-start' }}>
+            {stations.map(code => (
+              <MenuItem key={code} value={code}>{code} · {THRESHOLD_MAP.get(code)?.location}</MenuItem>
+            ))}
+          </Select>
+          {stationChart(selectedStation, 410)}
         </>
       )}
-    </Box>
+    </Stack>
   );
 };
 

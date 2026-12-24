@@ -8,14 +8,16 @@ import {
   Typography,
   Box,
   Button,
+  useTheme,
 } from "@mui/material";
 import { ArrowBack, ArrowForward } from "@mui/icons-material";
 import { ForecastPlotSkeleton, ForecastSkeleton } from './ForecastSkeleton';
 import { Path_URL, formatThaiDay } from "@/lib/utility";
 import { titleStyle } from "@/theme/style";
+import { overviewMenu, overviewPill } from "../../waterOverview";
 import dynamic from "next/dynamic";
 import { FLOW_WARN_LEVELS, TELE_WARN_LEVELS, getWarnLevel } from '../../../lib/warnLevels';
-import { STATION_MAPPING, thaiTodayYMD } from '@/components/hooks/useRasData';
+import { STATION_MAPPING } from '@/components/hooks/useRasData';
 
 const ApexChart = dynamic(() => import('react-apexcharts'), { ssr: false, loading: () => <ForecastPlotSkeleton /> });
 
@@ -37,6 +39,8 @@ interface Props {
 }
 
 const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
+  const { palette } = useTheme();
+  const levelColor = "#007bff";
   const [secondData, setSecondData] = useState<WaterLevelData[]>([]);
   const [selectedStation, setSelectedStation] = useState<string>("YR.03");
   const [shiftValue, setShiftValue] = useState<number>(0);
@@ -97,21 +101,9 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
       });
   }, []);
 
-  // วันปัจจุบัน แสดงผลพยากรณ์เฉพาะ 08:00 เป็นต้นไป
-  // ส่วนวันถัดไปแสดงข้อมูลทั้งหมดตามที่มี (00:00 - 23:00)
-  const startFilterDate = thaiTodayYMD();
-
   const stationData = useMemo(
-    () =>
-      data.filter((item) => {
-        if (item.station !== selectedStation) return false;
-        const date = item.time.split("T")[0];
-        if (date !== startFilterDate) return true;
-        const timePart = item.time.split("T")[1] ?? "";
-        const hour = Number(timePart.slice(0, 2));
-        return hour >= 8;
-      }),
-    [data, selectedStation, startFilterDate]
+    () => data.filter(item => item.station === selectedStation).sort((a, b) => a.time.localeCompare(b.time)),
+    [data, selectedStation]
   );
 
   const groupedByDate = useMemo(() => {
@@ -123,12 +115,7 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
     }, {} as Record<string, WaterLevelData[]>);
   }, [stationData]);
 
-  const availableDates = useMemo(() => {
-    const today = thaiTodayYMD();
-    return Object.keys(groupedByDate)
-      .filter(date => date >= today)
-      .sort();
-  }, [groupedByDate]);
+  const availableDates = useMemo(() => Object.keys(groupedByDate).sort(), [groupedByDate]);
 
   const currentSelectedData = useMemo(() => {
     const targetTime = `${selectedDate}T${selectedTime}`;
@@ -136,8 +123,8 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
   }, [stationData, selectedDate, selectedTime]);
 
   useEffect(() => {
-    if (availableDates.length > 0 && !selectedDate) {
-      setSelectedDate(availableDates[0]);
+    if (!availableDates.includes(selectedDate)) {
+      setSelectedDate(availableDates[0] ?? "");
     }
   }, [availableDates, selectedDate]);
 
@@ -171,12 +158,6 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
 
     return () => clearInterval(interval);
   }, [isPlaying, selectedTime, selectedDate, groupedByDate, availableDates]);
-
-  useEffect(() => {
-    if (availableDates.length > 0 && !selectedDate) {
-      setSelectedDate(availableDates[0]);
-    }
-  }, [availableDates]);
 
   useEffect(() => {
     const times = (groupedByDate[selectedDate] || []).map((item) => item.time.split("T")[1]);
@@ -279,7 +260,10 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
       height: 450,
       fontFamily: "Prompt",
       zoom: { enabled: false },
+      foreColor: palette.text.secondary,
+      toolbar: { show: false },
     },
+    theme: { mode: palette.mode },
     annotations: {
       yaxis: [
         ...chartAnnotations,
@@ -346,9 +330,9 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
     stroke: {
       width: [1, 3],
       curve: "straight" as const,
-      dashArray: [0, 0, 8, 8],
+      dashArray: [7, 0],
     },
-    colors: ["#007bff", "#744111"],
+    colors: [levelColor, "#744111"],
     fill: {
       gradient: {
         shade: "light",
@@ -365,7 +349,7 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
 
   const chartSeries = [
     {
-      name: "ระดับน้ำ (ม.รทก.)",
+      name: "ระดับน้ำจากแบบจำลอง (ม.รทก.)",
       data: Array(filteredSecondData.length).fill(elevationValue + shiftValue),
       type: "area",
     },
@@ -380,105 +364,57 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
 
   return (
     <Box>
-      <Typography gutterBottom sx={{ ...titleStyle, fontWeight: "bold" }}>
-        ระดับน้ำรายชั่วโมง สถานี <Box component="span" sx={{ color: "red" }}>{selectedStation}</Box>
+      <Typography component="h2" gutterBottom sx={{ ...titleStyle, fontWeight: 700, color: "text.primary" }}>
+        ระดับน้ำรายชั่วโมงจากแบบจำลอง · สถานี {selectedStation}
       </Typography>
 
-      <Box sx={{ display: "flex", justifyContent: "center", gap: 1, mb: { xs: 1, sm: 2 }, flexWrap: "wrap", alignItems: "center" }}>
-        <Button
-          sx={{
-            display: { xs: "none", sm: "block" },
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: "#1976d2",
-            "&:hover": { bgcolor: "#115293" },
-            borderRadius: "20px",
-            paddingX: { xs: "8px", sm: "16px" },
-            width: { xs: "30%", sm: "auto" },
-            mb: { xs: 2, sm: 0 },
-          }}
-          variant="contained"
-          onClick={() => setSelectedDate(availableDates[Math.max(0, availableDates.indexOf(selectedDate) - 1)])}
-          disabled={availableDates.indexOf(selectedDate) === 0}
-        >
-          <ArrowBack /> ย้อนกลับ
-        </Button>
-
-        <Select sx={{ fontFamily: "Prompt", width: { xs: "97%", sm: "auto" }, mb: { xs: 0, sm: 0 } }} value={selectedStation} onChange={(e) => setSelectedStation(e.target.value)}>
-          {Object.keys(STATION_MAPPING).map((station) => (
-            <MenuItem sx={{ fontFamily: "Prompt" }} key={station} value={station}>{station}</MenuItem>
-          ))}
+      <Box sx={{ ...overviewMenu, mb: 2, alignItems: "center" }}>
+        <Select size="small" value={selectedStation} onChange={event => setSelectedStation(event.target.value)}
+          inputProps={{ "aria-label": "สถานีระดับน้ำรายชั่วโมง" }}
+          sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
+          {Object.keys(STATION_MAPPING).map(station => <MenuItem key={station} value={station}>{station}</MenuItem>)}
         </Select>
-
-        <Select sx={{ fontFamily: "Prompt", width: { xs: "55%", sm: "auto" }, fontSize: { xs: "0.9rem" } }} value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)}>
-          {availableDates.map((date) => (
-            <MenuItem sx={{ fontFamily: "Prompt" }} key={date} value={date}>{formatThaiDay(date)}</MenuItem>
-          ))}
+        <Select size="small" value={selectedDate} onChange={event => setSelectedDate(event.target.value)}
+          inputProps={{ "aria-label": "วันที่ระดับน้ำรายชั่วโมง" }}
+          sx={{ ...overviewPill, px: 0, minWidth: 0, flex: { xs: "1 1 155px", sm: "0 1 auto" } }}>
+          {availableDates.map(date => <MenuItem key={date} value={date}>{formatThaiDay(date)}</MenuItem>)}
         </Select>
-
         {selectedDate && (
-          <Select sx={{ fontFamily: "Prompt", width: { xs: "40%", sm: "auto" }, fontSize: { xs: "0.9rem" } }} value={selectedTime} onChange={(e) => setSelectedTime(e.target.value)}>
-            {(groupedByDate[selectedDate] || []).map((item) => {
-              const timeOnly = item.time.split("T")[1];
-              return <MenuItem sx={{ fontFamily: "Prompt" }} key={item.time} value={timeOnly}>{timeOnly}</MenuItem>;
+          <Select size="small" value={selectedTime} onChange={event => setSelectedTime(event.target.value)}
+            inputProps={{ "aria-label": "เวลาระดับน้ำรายชั่วโมง" }}
+            sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 86px", sm: "0 1 auto" } }}>
+            {(groupedByDate[selectedDate] || []).map(item => {
+              const time = item.time.split("T")[1];
+              return <MenuItem key={item.time} value={time}>{time}</MenuItem>;
             })}
           </Select>
         )}
-
-        <Button
-          sx={{
-            display: { xs: "block", sm: "none" },
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: "#1976d2",
-            "&:hover": { bgcolor: "#115293" },
-            borderRadius: "20px",
-            paddingX: { xs: "8px", sm: "16px" },
-            width: { xs: "30%", sm: "auto" },
-            mb: { xs: 2, sm: 0 },
-          }}
-          variant="contained"
-          onClick={() => setSelectedDate(availableDates[Math.max(0, availableDates.indexOf(selectedDate) - 1)])}
-          disabled={availableDates.indexOf(selectedDate) === 0}
-        >
-          <ArrowBack /> ย้อนกลับ
-        </Button>
-
-        <Button
-          variant="outlined"
-          onClick={handlePlay}
-          sx={{
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: isPlaying ? "#e53935" : "#43a047",
-            "&:hover": { bgcolor: isPlaying ? "#b71c1c" : "#2e7d32" },
-            borderRadius: "20px",
-            paddingX: "16px",
-            width: { xs: "30%", sm: "auto" },
-            mb: { xs: 2, sm: 0 },
-            color: "white",
-          }}
-        >
-          {isPlaying ? "หยุด" : "เล่น"}
-        </Button>
-
-        <Button
-          sx={{ fontFamily: "Prompt", fontSize: { xs: "0.8rem", sm: "1rem" }, bgcolor: "#1976d2", "&:hover": { bgcolor: "#115293" }, borderRadius: "20px", paddingX: "16px", width: { xs: "30%", sm: "auto" }, mb: { xs: 2, sm: 0 } }}
-          variant="contained"
-          onClick={() => setSelectedDate(availableDates[Math.min(availableDates.length - 1, availableDates.indexOf(selectedDate) + 1)])}
-          disabled={availableDates.indexOf(selectedDate) >= availableDates.length - 1}
-        >
-          ถัดไป <ArrowForward />
-        </Button>
+        <Box sx={overviewMenu}>
+          <Button variant="outlined" size="small" startIcon={<ArrowBack />} sx={overviewPill}
+            onClick={() => setSelectedDate(availableDates[Math.max(0, availableDates.indexOf(selectedDate) - 1)])}
+            disabled={availableDates.indexOf(selectedDate) <= 0}>ก่อนหน้า</Button>
+          <Button variant={isPlaying ? "contained" : "outlined"} size="small" onClick={handlePlay}
+            sx={isPlaying ? { ...overviewPill, color: "primary.contrastText", bgcolor: "primary.main" } : overviewPill}>
+            {isPlaying ? "หยุด" : "เล่น"}
+          </Button>
+          <Button variant="outlined" size="small" endIcon={<ArrowForward />} sx={overviewPill}
+            onClick={() => setSelectedDate(availableDates[Math.min(availableDates.length - 1, availableDates.indexOf(selectedDate) + 1)])}
+            disabled={availableDates.indexOf(selectedDate) >= availableDates.length - 1}>ถัดไป</Button>
+        </Box>
       </Box>
 
-      <Box sx={{ width: "100%", height: chartHeight }}>
-        <ApexChart options={chartOptions} series={chartSeries} type="line" height={chartHeight} />
-      </Box>
-
-      <Typography sx={{ mt: 2, ...titleStyle, textAlign: "center", color: "blue", fontWeight: "bold" }}>
-        ระดับน้ำปัจจุบัน: {elevationValue.toFixed(2)} ม.รทก.
-      </Typography>
+      {currentSelectedData ? (
+        <>
+          <Box sx={{ width: "100%", height: chartHeight }}>
+            <ApexChart options={chartOptions} series={chartSeries} type="line" height={chartHeight} />
+          </Box>
+          <Typography sx={{ mt: 2, ...titleStyle, textAlign: "center", color: levelColor, fontWeight: "bold" }}>
+            ระดับน้ำ ณ เวลาที่เลือก {elevationValue.toFixed(2)} ม.รทก.
+          </Typography>
+        </>
+      ) : (
+        <Typography color="text.secondary">ไม่มีข้อมูลระดับน้ำในช่วงที่เลือก</Typography>
+      )}
     </Box>
   );
 };

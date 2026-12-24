@@ -11,10 +11,12 @@ interface MapReadings {
 
 const emptyReadings: MapReadings = { flow: [], rain: [], gate: [], tele: [] };
 const emptyInfo: Record<keyof MapReadings, StationInfo[]> = { flow: [], rain: [], gate: [], tele: [] };
+type WaterReadingsStatus = 'loading' | 'ready' | 'partial' | 'error';
 
 export const useHydroData = () => {
   const [info, setInfo] = useState(emptyInfo);
   const [readings, setReadings] = useState(emptyReadings);
+  const [waterReadingsStatus, setWaterReadingsStatus] = useState<WaterReadingsStatus>('loading');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -42,17 +44,25 @@ export const useHydroData = () => {
         if (!types.every(type => Array.isArray(data?.[type]))) {
           throw new Error('Invalid map-station-readings response');
         }
-        if (!controller.signal.aborted) setReadings(data);
+        if (!controller.signal.aborted) {
+          setReadings(data);
+          setWaterReadingsStatus('ready');
+        }
       } catch {
         if (controller.signal.aborted) return;
 
         // Older API deployments can still supply readings without loading chart history.
-        await Promise.allSettled(types.map(async type => {
+        const results = await Promise.allSettled(types.map(async type => {
           const rows = await load(`daily/${type}`);
-          if (!controller.signal.aborted && Array.isArray(rows)) {
+          if (!Array.isArray(rows)) throw new Error(`Invalid daily/${type} response`);
+          if (!controller.signal.aborted) {
             setReadings(current => ({ ...current, [type]: rows }));
           }
         }));
+        if (!controller.signal.aborted) {
+          const loaded = results.filter((result, index) => types[index] !== 'rain' && result.status === 'fulfilled').length;
+          setWaterReadingsStatus(loaded === 3 ? 'ready' : loaded ? 'partial' : 'error');
+        }
       }
     }
 
@@ -64,5 +74,6 @@ export const useHydroData = () => {
     flowInfo: info.flow, gateInfo: info.gate, rainInfo: info.rain, teleInfo: info.tele,
     latestRainData: readings.rain, latestFlowData: readings.flow,
     latestGateData: readings.gate, latestTeleData: readings.tele,
+    waterReadingsStatus,
   };
 };

@@ -22,7 +22,7 @@ const resolveWarnLevels = (type: string): Record<string, WarnLevel> => {
 };
 
 // สร้าง annotation: ระดับตลิ่ง + เกณฑ์เตือนภัย (สำหรับกราฟระดับน้ำ)
-const buildWaterLevelAnnotations = (
+export const buildWaterLevelAnnotations = (
   type: string,
   code: string,
 ): ApexAnnotations => {
@@ -54,7 +54,7 @@ const buildWaterLevelAnnotations = (
 };
 
 // สร้างช่วงแกน Y ของกราฟระดับน้ำ: max = max(ข้อมูล, ตลิ่ง+margin), min = min(ข้อมูล)
-const buildWaterLevelYAxis = (
+export const buildWaterLevelYAxis = (
   type: string,
   code: string,
   seriesData: { x: number; y: number | null }[],
@@ -186,12 +186,12 @@ type HistorySource = typeof chartSources[ChartType];
 const historyCache = new Map<HistorySource, { expires: number; request: Promise<any[]> }>();
 const activeRequests = new Map<string, symbol>();
 
-function fetchHistory(source: HistorySource) {
+export function fetchHistory(source: HistorySource) {
   const cached = historyCache.get(source);
   if (cached && cached.expires > Date.now()) return cached.request;
 
   const request = fetch(`${API_URL}/api/${source}_data_last_14_days`)
-    .then(async response => {
+    .then(async (response): Promise<any[]> => {
       if (!response.ok) throw new Error(`History request failed: ${response.status}`);
       const result = await response.json();
       if (Array.isArray(result.data)) return result.data;

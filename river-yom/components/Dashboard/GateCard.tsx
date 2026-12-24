@@ -1,3 +1,4 @@
+import MobileStationReadings from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -28,7 +29,7 @@ import SourceIcon from '@mui/icons-material/Source';
 interface GateData {
   sta_name: string;
   sta_code: string;
-  river: string;
+  datetime?: string | null;
   wl_upper: number;
   wl_lower: number;
   discharge: number;
@@ -61,6 +62,7 @@ const GateCard: React.FC = () => {
         const fetchedData = json.data.map((d: any) => ({
           sta_name: d.sta_name,
           sta_code: d.sta_code,
+          datetime: d.datetime,
           wl_upper: parseFloat(d.wl_upper),
           wl_lower: parseFloat(d.wl_lower),
           discharge: parseFloat(d.discharge),
@@ -105,6 +107,7 @@ const GateCard: React.FC = () => {
                 }}
             />
             <Typography 
+               component="h3"
                sx={{ fontWeight: "bold", fontSize: { xs: "0.9rem", sm: "1.05rem", md: "1.4rem" }, fontFamily: "Prompt" }}
             >
               ประตูระบายน้ำ
@@ -186,10 +189,23 @@ const GateCard: React.FC = () => {
             </Grid>
           </Paper>
 
+          <MobileStationReadings label="ข้อมูลประตูระบายน้ำ" status={status} stations={data.map(gate => ({
+            code: gate.sta_code,
+            name: gate.sta_name,
+            datetime: gate.datetime,
+            metrics: [
+              { label: 'ระดับน้ำเหนือประตู', value: numberFormat(gate.wl_upper), unit: 'ม.รทก.' },
+              { label: 'ระดับน้ำท้ายประตู', value: numberFormat(gate.wl_lower), unit: 'ม.รทก.' },
+              { label: 'อัตราการระบาย', value: numberFormat(gate.discharge), unit: 'ลบ.ม./วินาที' },
+              { label: 'ปริมาณน้ำฝน', value: numberFormat(gate.rain_mm), unit: 'มม.' },
+            ],
+          }))} />
+
           {/* Table */}
           <TableContainer
             component={Paper}
             sx={{
+              display: { xs: "none", md: "block" },
               borderRadius: 2,
               boxShadow: 1,
             }}

@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, use } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Papa from "papaparse";
-import { Box, Button, MenuItem, Select, Typography } from "@mui/material";
+import { Box, Button, MenuItem, Select, Typography, useTheme } from "@mui/material";
 import { ArrowBack, ArrowForward } from "@mui/icons-material";
 import { ForecastPlotSkeleton, ForecastSkeleton } from './ForecastSkeleton';
 import { Path_URL, formatThaiDateTime, formatThaiDay } from "@/lib/utility";
 import { titleStyle } from "@/theme/style";
+import { overviewMenu, overviewPill } from "../../waterOverview";
 import dynamic from "next/dynamic";
 
 interface waterData {
@@ -26,7 +27,6 @@ interface ProfilePoint {
 interface Props {
   waterData: waterData[];
   chartHeight?: number;
-  isDark?: boolean;
 }
 
 const ApexChart = dynamic(() => import("react-apexcharts"), {
@@ -34,7 +34,10 @@ const ApexChart = dynamic(() => import("react-apexcharts"), {
   loading: () => <ForecastPlotSkeleton height={500} />,
 });
 
-const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500, isDark }) => {
+const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => {
+  const { palette } = useTheme();
+  const isDark = palette.mode === "dark";
+  const forecastColor = "#007bff";
   const [profileData, setProfileData] = useState<ProfilePoint[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
@@ -643,9 +646,9 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500, isDar
     stroke: {
       width: [2, 2, 2, 2],
       curve: "smooth" as "smooth",
-      dashArray: [0, 0, 0, 0],
+      dashArray: [7, 0, 0, 0],
     },
-    colors: ["#007bff", "#744111", "orange", "green"],
+    colors: [forecastColor, "#744111", "orange", "green"],
     fill: {
       gradient: {
         shade: "light",
@@ -656,8 +659,8 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500, isDar
         stops: [0, 100],
         colorStops: [
           [
-            { offset: 0, color: "#007bff", opacity: 1 }, // สีดำด้านบน
-            { offset: 100, color: "#007bff", opacity: 1 }, // สีเทาด้านล่าง
+            { offset: 0, color: forecastColor, opacity: 0.24 }, // สีดำด้านบน
+            { offset: 100, color: forecastColor, opacity: 0.24 }, // สีเทาด้านล่าง
           ],
           [
             { offset: 0, color: "#925a25", opacity: 1 }, // สีดำด้านบน
@@ -672,7 +675,7 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500, isDar
 
     return [
       {
-        name: "ระดับน้ำ",
+        name: "ระดับน้ำพยากรณ์ (ม.รทก.)",
         data: profileData.map((d) => d.WaterLevel ?? null),
         type: "area",
       },
@@ -706,112 +709,29 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500, isDar
         )}
       </Typography>
 
-      {/* Controls */}
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: { xs: "column", sm: "row" },
-          justifyContent: "center",
-          alignItems: "center",
-          gap: { xs: 1.5, sm: 2 },
-          mb: 3,
-          flexWrap: "wrap",
-        }}
-      >
-        <Button
-          variant="contained"
-          size="small"
-          onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") - 1] ?? null)}
-          disabled={!selectedDate || dates.indexOf(selectedDate) <= 0}
-          sx={{
-            display: { xs: "none", sm: "block" },
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: "#1976d2",
-            "&:hover": { bgcolor: "#115293" },
-            borderRadius: "20px",
-            paddingX: { xs: "8px", sm: "16px" },
-            width: { xs: "30%", sm: "auto" },
-            mb: { xs: 2, sm: 0 },
-          }}
-        >
-          <ArrowBack fontSize="small" sx={{ mr: 0.5 }} />
-          ก่อนหน้า
-        </Button>
-
-        <Select
-          value={selectedDate ?? ""}
-          onChange={(e) => setSelectedDate(e.target.value as string)}
-          size="medium"
-          sx={{
-            fontFamily: "Prompt",
-            width: { xs: "48%", sm: "auto" }, // ปรับให้ Dropdown อยู่คู่กัน
-            fontSize: { xs: "0.9rem", sm: "1rem" }, // ขยาย Select ให้เต็มหน้าจอในขนาดเล็ก
-          }}
-        >
-          {dates.map((day) => (
-            <MenuItem key={day} value={day}>
-              {formatThaiDay(day ?? "")}
-            </MenuItem>
-          ))}
+      <Box sx={{ ...overviewMenu, mb: 2, alignItems: "center" }}>
+        <Select value={selectedDate ?? ""} onChange={event => setSelectedDate(event.target.value)}
+          size="small" inputProps={{ "aria-label": "วันที่รูปตัดตามยาว" }}
+          sx={{ ...overviewPill, px: 0, minWidth: 0, flex: { xs: "1 1 155px", sm: "0 1 auto" } }}>
+          {dates.map(day => <MenuItem key={day} value={day}>{formatThaiDay(day ?? "")}</MenuItem>)}
         </Select>
-
-        <Select
-          value={selectedTime ?? ""}
-          onChange={(e) => setSelectedTime(e.target.value as string)}
-          disabled={!selectedDate}
-          size="medium"
-          sx={{
-            fontFamily: "Prompt",
-            width: { xs: "48%", sm: "auto" }, // ปรับให้ Dropdown อยู่คู่กัน
-            fontSize: { xs: "0.9rem", sm: "1rem" }, // ขยาย Select ให้เต็มหน้าจอในขนาดเล็ก
-          }}
-        >
-          {uniqueTimes.map((time) => (
-            <MenuItem key={time} value={time}>
-              {time}
-            </MenuItem>
-          ))}
+        <Select value={selectedTime ?? ""} onChange={event => setSelectedTime(event.target.value)}
+          disabled={!selectedDate} size="small" inputProps={{ "aria-label": "เวลารูปตัดตามยาว" }}
+          sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 86px", sm: "0 1 auto" } }}>
+          {uniqueTimes.map(time => <MenuItem key={time} value={time}>{time}</MenuItem>)}
         </Select>
-
-        <Button
-          variant="contained"
-          color={isPlaying ? "error" : "success"}
-          onClick={handlePlay}
-          sx={{
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: isPlaying ? "#e53935" : "#43a047",
-            "&:hover": { bgcolor: isPlaying ? "#b71c1c" : "#2e7d32" },
-            borderRadius: "20px",
-            paddingX: { xs: "8px", sm: "16px" },
-            width: { xs: "25%", sm: "auto" }, // ให้ปุ่มเต็มหน้าจอในขนาดเล็ก
-            mb: { xs: 2, sm: 0 }, // เพิ่ม margin-bottom ในขนาดเล็ก
-            color: "white",
-          }}
-        >
-          {isPlaying ? "หยุด" : "เล่น"}
-        </Button>
-
-        <Button
-          variant="contained"
-          size="small"
-          onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") + 1] ?? null)}
-          disabled={!selectedDate || dates.indexOf(selectedDate) >= dates.length - 1}
-          sx={{
-            fontFamily: "Prompt",
-            fontSize: { xs: "0.8rem", sm: "1rem" },
-            bgcolor: "#1976d2",
-            "&:hover": { bgcolor: "#115293" },
-            borderRadius: "20px",
-            paddingX: { xs: "8px", sm: "16px" },
-            width: { xs: "30%", sm: "auto" }, // ให้ปุ่มเต็มหน้าจอในขนาดเล็ก
-            mb: { xs: 2, sm: 0 }, // เพิ่ม margin-bottom ในขนาดเล็ก
-          }}
-        >
-          ถัดไป
-          <ArrowForward fontSize="small" sx={{ ml: 0.5 }} />
-        </Button>
+        <Box sx={overviewMenu}>
+          <Button variant="outlined" size="small" startIcon={<ArrowBack />} sx={overviewPill}
+            disabled={!selectedDate || dates.indexOf(selectedDate) <= 0}
+            onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") - 1] ?? null)}>ก่อนหน้า</Button>
+          <Button variant={isPlaying ? "contained" : "outlined"} size="small" onClick={handlePlay}
+            sx={isPlaying ? { ...overviewPill, color: "primary.contrastText", bgcolor: "primary.main" } : overviewPill}>
+            {isPlaying ? "หยุด" : "เล่น"}
+          </Button>
+          <Button variant="outlined" size="small" endIcon={<ArrowForward />} sx={overviewPill}
+            disabled={!selectedDate || dates.indexOf(selectedDate) >= dates.length - 1}
+            onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") + 1] ?? null)}>ถัดไป</Button>
+        </Box>
       </Box>
 
       <Box sx={{ width: "100%", height: chartHeight }}>
