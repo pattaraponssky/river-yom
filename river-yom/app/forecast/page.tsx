@@ -96,7 +96,7 @@ export default function Forecast() {
   }, [today, tofTs]);
 
   return (
-    <WaterOverview title="ผลพยากรณ์น้ำโดยแบบจำลองลุ่มน้ำ" date={today?.date ?? null}>
+    <WaterOverview title="ผลพยากรณ์น้ำโดยแบบจำลองลุ่มน้ำ" date={today?.date ?? null} plain>
       <Box component="nav" aria-label="เมนูผลพยากรณ์" sx={{ ...overviewMenu, ...overviewCard,
         bgcolor: 'background.paper', border: 1, borderColor: 'divider' }}>
         {forecastMenus.map(({ label, targetId }) => (

@@ -44,7 +44,7 @@ function readingTimestamp(value: string) {
 }
 
 export default function StationMapPanel({ station, layer, latest, onClose }: {
-  station: StationInfo;
+  station: Pick<StationInfo, 'sta_code' | 'sta_name' | 'district' | 'province'>;
   layer: StationLayer;
   latest?: StationReading;
   onClose: () => void;
@@ -151,8 +151,8 @@ export default function StationMapPanel({ station, layer, latest, onClose }: {
         </Stack>
         {bank != null && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-            ระดับตลิ่ง {bank.toFixed(2)} ม.รทก.
-            {bankComparison && ` · เทียบระดับตลิ่ง ${bankComparison.label} ม.`}
+            ระดับตลิ่ง <Box component="span" sx={{ color: 'text.secondary', fontWeight: 600 }}>{bank.toFixed(2)}</Box> ม.รทก.
+            {bankComparison && <> · เทียบระดับตลิ่ง <Box component="span" sx={{ color: 'secondary.main', fontWeight: 600 }}>{bankComparison.label}</Box> ม.</>}
           </Typography>
         )}
       </Box>

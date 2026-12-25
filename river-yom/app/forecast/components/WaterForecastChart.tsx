@@ -285,8 +285,7 @@ const WaterForecastChart: React.FC<Props> = ({ today, archive }) => {
         </Box>
       </Box>
 
-      <Box aria-label="คำอธิบายเส้นกราฟ" sx={{ ...overviewMenu, alignItems: 'center', columnGap: 2,
-        bgcolor: waterTone('blue', theme.palette.mode).tint, px: 1.25, py: 1, borderRadius: 2 }}>
+      <Box aria-label="คำอธิบายเส้นกราฟ" sx={{ ...overviewMenu, alignItems: 'center', columnGap: 2, py: 0.5 }}>
         {[MODEL_HISTORY_LABEL, CURRENT_FORECAST_LABEL, ...(hasYesterdayForecast ? [`พยากรณ์รอบ ${yesterdayDate}`] : [])].map((label, index) => (
           <Stack key={label} direction="row" alignItems="center" spacing={0.75}>
             <Box aria-hidden sx={{ width: 27, borderTop: `${index === 2 ? 2 : 3}px ${index ? 'dashed' : 'solid'} ${SERIES_COLORS[index]}` }} />

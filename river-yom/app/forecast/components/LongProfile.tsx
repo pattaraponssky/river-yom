@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Papa from "papaparse";
 import { Box, Button, MenuItem, Select, Typography, useTheme } from "@mui/material";
 import { ArrowBack, ArrowForward } from "@mui/icons-material";
@@ -9,6 +9,7 @@ import { Path_URL, formatThaiDateTime, formatThaiDay } from "@/lib/utility";
 import { titleStyle } from "@/theme/style";
 import { overviewMenu, overviewPill } from "../../waterOverview";
 import dynamic from "next/dynamic";
+import { useForecastPlayback } from "./useForecastPlayback";
 
 interface waterData {
   CrossSection: number;
@@ -21,7 +22,6 @@ interface ProfilePoint {
   LOB: number;
   ROB: number;
   KM: number;
-  WaterLevel?: number | null;
 }
 
 interface Props {
@@ -39,10 +39,6 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
   const isDark = palette.mode === "dark";
   const forecastColor = "#007bff";
   const [profileData, setProfileData] = useState<ProfilePoint[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [selectedTime, setSelectedTime] = useState<string | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const [loading, setLoading] = useState(true);
 
   // โหลด longProfile.csv
@@ -77,14 +73,6 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
               return;
             }
 
-            const minKM = Math.min(...parsed.map((d) => d.KM));
-            const maxKM = Math.max(...parsed.map((d) => d.KM));
-
-            const reversed = parsed.map((d) => ({
-              ...d,
-              KM: maxKM - (d.KM - minKM),
-            }));
-
             setProfileData(parsed);
 
             setLoading(false);
@@ -97,206 +85,54 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
       });
   }, []);
 
-  useEffect(() => {
-    if (!selectedDate || !selectedTime || waterData.length === 0 || profileData.length === 0)
-      return;
-
-    const fullTime = `${selectedDate} ${selectedTime}`;
-    const filtered = waterData.filter((d) => d.Date === fullTime);
-
-    if (filtered.length === 0) return;
-
-    const reversedFiltered = [...filtered].reverse();
-
-    const maxKM = Math.max(...profileData.map((d) => d.KM));
-    const minKM = Math.min(...profileData.map((d) => d.KM));
-
-    setProfileData((prev) =>
-      prev.map((d) => {
-        const normalized = (d.KM - minKM) / (maxKM - minKM);
-        const index = Math.round((1 - normalized) * (reversedFiltered.length - 1));
-
-        // ดึงระดับน้ำเดิม
-        const originalLevel = reversedFiltered[index]?.WaterLevel ?? null;
-
-        const adjustedLevel = originalLevel !== null ? originalLevel : null;
-
-        return { ...d, WaterLevel: adjustedLevel };
-      })
-    );
-  }, [selectedDate, selectedTime, waterData, profileData.length]);
-
-  // unique days & times
-  const dates = useMemo(() => {
-    return [...new Set(waterData.map((d) => d.Date?.split(" ")[0]).filter(Boolean))].sort();
+  const waterByTime = useMemo(() => {
+    const result = new Map<string, number[]>();
+    for (const { Date: date, WaterLevel } of waterData) {
+      if (!date) continue;
+      const timestamp = date.replace(' ', 'T');
+      const levels = result.get(timestamp);
+      if (levels) levels.push(WaterLevel);
+      else result.set(timestamp, [WaterLevel]);
+    }
+    return result;
   }, [waterData]);
 
-  const uniqueTimes = useMemo(() => {
-    if (!selectedDate) return [];
-    return [
-      ...new Set(
-        waterData
-          .filter((d) => d.Date?.startsWith(selectedDate))
-          .map((d) => d.Date?.split(" ")[1] ?? "")
-      ),
-    ].sort();
-  }, [waterData, selectedDate]);
+  const timestamps = useMemo(() => [...waterByTime.keys()].sort(), [waterByTime]);
+  const { selectedTime: timestamp, date: selectedDate, time: selectedTime, dates, times: uniqueTimes,
+    isPlaying, togglePlayback, selectDate, selectTime } = useForecastPlayback(timestamps);
+  const waterAtTime = waterByTime.get(timestamp);
 
-  // ตั้งค่าเริ่มต้น
-  useEffect(() => {
-    if (waterData.length > 0 && !selectedDate) {
-      const first = [...new Set(waterData.map((d) => d.Date))].sort()[0];
-      if (first) {
-        const [datePart, timePart] = first.split(" ");
-        setSelectedDate(datePart);
-        setSelectedTime(timePart);
-      }
+  const waterLevels = useMemo(() => {
+    if (!waterAtTime?.length || !profileData.length) return [];
+    const reversed = [...waterAtTime].reverse();
+    const minKM = Math.min(...profileData.map(point => point.KM));
+    const span = Math.max(...profileData.map(point => point.KM)) - minKM || 1;
+    return profileData.map(point => reversed[Math.round((1 - (point.KM - minKM) / span) * (reversed.length - 1))] ?? null);
+  }, [profileData, waterAtTime]);
+
+  const verticalRange = useMemo(() => {
+    let min = 0;
+    let max = 0;
+    for (const { Ground, LOB, ROB } of profileData) {
+      min = Math.min(min, Ground, LOB, ROB);
+      max = Math.max(max, Ground, LOB, ROB);
     }
-  }, [waterData, selectedDate]);
-
-  useEffect(() => {
-    if (
-      selectedDate &&
-      uniqueTimes.length > 0 &&
-      (!selectedTime || !uniqueTimes.includes(selectedTime))
-    ) {
-      setSelectedTime(uniqueTimes[0]);
+    for (const { WaterLevel } of waterData) {
+      min = Math.min(min, WaterLevel);
+      max = Math.max(max, WaterLevel);
     }
-  }, [selectedDate, uniqueTimes, selectedTime]);
+    return { min: Math.floor(min - 1), max: Math.ceil(max + 1) };
+  }, [profileData, waterData]);
 
-  useEffect(() => {
-      if (!isPlaying) {
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-        }
-        return;
-      }
-
-      intervalRef.current = setInterval(() => {
-        setSelectedTime((prevTime) => {
-          if (!prevTime || !selectedDate) {
-            setIsPlaying(false);
-            return null;
-          }
-
-          const times = uniqueTimes;
-          const timeIdx = times.indexOf(prevTime);
-
-          if (timeIdx < times.length - 1) {
-            // ยังมีเวลาในวันนี้
-            return times[timeIdx + 1];
-          }
-
-          // หมดเวลาในวันนี้ → ขยับไปวันถัดไป
-          const dateIdx = dates.indexOf(selectedDate);
-          if (dateIdx < dates.length - 1) {
-            const nextDate = dates[dateIdx + 1];
-            if (!nextDate) {
-              setIsPlaying(false);
-              return null;
-            }
-
-            const nextTimes = [
-              ...new Set(
-                waterData
-                  .filter((d) => d.Date?.startsWith(nextDate))
-                  .map((d) => d.Date?.split(" ")[1] ?? "")
-              ),
-            ].sort();
-
-            if (nextTimes.length > 0) {
-              setSelectedDate(nextDate); // อัปเดตวันที่ที่นี่ (จะ trigger useEffect อื่น ๆ)
-              return nextTimes[0];
-            }
-          }
-
-          // ถึงข้อมูลสุดท้าย → หยุดเล่น
-          setIsPlaying(false);
-          return prevTime; // คงเวลาเดิมไว้
-        });
-      }, 400);
-
-      return () => {
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-        }
-      };
-    }, [isPlaying, selectedDate, uniqueTimes, dates, waterData]);
-
-    const handlePlay = () => {
-      setIsPlaying((prev) => !prev);
-    };
-
-  useEffect(() => {
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, []);
-
-  // useEffect(() => {
-  //   if (!selectedDate || !selectedTime || waterData.length === 0 || profileData.length === 0) return;
-
-  //   const fullTime = `${selectedDate} ${selectedTime}`;
-  //   const filtered = waterData.filter((d) => d.Date === fullTime);
-
-  //   if (filtered.length === 0) return;
-
-  //   const reversedFiltered = [...filtered].reverse(); // เหมือนโค้ดเก่า
-
-  //   const maxKM = Math.max(...profileData.map((d) => d.KM));
-  //   const minKM = Math.min(...profileData.map((d) => d.KM));
-
-  //   setProfileData((prev) =>
-  //     prev.map((d) => {
-  //       const normalized = (d.KM - minKM) / (maxKM - minKM);
-  //       const index = Math.round((1 - normalized) * (reversedFiltered.length - 1));
-  //       const level = reversedFiltered[index]?.WaterLevel ?? null;
-  //       return { ...d, WaterLevel: level };
-  //     })
-  //   );
-  // }, [selectedDate, selectedTime, waterData, profileData.length]);
-
-  useEffect(() => {
-    if (!selectedDate || !selectedTime || waterData.length === 0 || profileData.length === 0)
-      return;
-
-    const fullTime = `${selectedDate} ${selectedTime}`;
-    const filtered = waterData.filter((d) => d.Date === fullTime);
-
-    if (filtered.length === 0) return;
-
-    const reversedFiltered = [...filtered].reverse();
-
-    const maxKM = Math.max(...profileData.map((d) => d.KM));
-    const minKM = Math.min(...profileData.map((d) => d.KM));
-
-    setProfileData((prev) =>
-      prev.map((d) => {
-        const normalized = (d.KM - minKM) / (maxKM - minKM);
-        const index = Math.round((1 - normalized) * (reversedFiltered.length - 1));
-
-        // ดึงระดับน้ำเดิม
-        const originalLevel = reversedFiltered[index]?.WaterLevel ?? null;
-
-        // เพิ่ม +50 ให้ทุกค่า (ถ้า null ก็ยังคง null)
-        const adjustedLevel = originalLevel !== null ? originalLevel : null;
-
-        return { ...d, WaterLevel: adjustedLevel };
-      })
-    );
-  }, [selectedDate, selectedTime, waterData, profileData.length]);
-
-  const bgColor = isDark ? "#1e2533" : "#ffffff"; // พื้นหลังกราฟ
   const textColor = isDark ? "#e2e8f0" : "#334155"; // ตัวอักษรหลัก
   const gridColor = isDark ? "#334155" : "#e2e8f0"; // เส้น grid
 
-  const chartOptions = {
+  const chartOptions = useMemo(() => ({
     chart: {
-      type: "line" as "line",
+      type: "line" as const,
+      animations: { enabled: false },
       toolbar: { show: false },
-      background: bgColor,
+      background: "transparent",
       fontFamily: "Prompt",
       foreColor: textColor,
       zoom: {
@@ -312,6 +148,7 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
       axisTicks: { color: gridColor },
     },
     yaxis: {
+      ...verticalRange,
       labels: {
         formatter: function (val: any) {
           return val.toLocaleString(); // แสดงค่าจริง
@@ -669,21 +506,21 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
         ],
       },
     },
-  };
+  }), [textColor, gridColor, isDark, profileData, verticalRange, forecastColor]);
   const series = useMemo(() => {
     if (profileData.length === 0) return [];
 
     return [
       {
         name: "ระดับน้ำพยากรณ์ (ม.รทก.)",
-        data: profileData.map((d) => d.WaterLevel ?? null),
+        data: waterLevels,
         type: "area",
       },
       { name: "Ground", data: profileData.map((d) => d.Ground), type: "area" },
       { name: "Left Bank", data: profileData.map((d) => d.LOB) },
       { name: "Right Bank", data: profileData.map((d) => d.ROB) },
     ];
-  }, [profileData]);
+  }, [profileData, waterLevels]);
 
   if (loading) return <ForecastSkeleton section="profile" />;
 
@@ -710,12 +547,12 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
       </Typography>
 
       <Box sx={{ ...overviewMenu, mb: 2, alignItems: "center" }}>
-        <Select value={selectedDate ?? ""} onChange={event => setSelectedDate(event.target.value)}
+        <Select value={selectedDate ?? ""} onChange={event => selectDate(event.target.value)}
           size="small" inputProps={{ "aria-label": "วันที่รูปตัดตามยาว" }}
           sx={{ ...overviewPill, px: 0, minWidth: 0, flex: { xs: "1 1 155px", sm: "0 1 auto" } }}>
           {dates.map(day => <MenuItem key={day} value={day}>{formatThaiDay(day ?? "")}</MenuItem>)}
         </Select>
-        <Select value={selectedTime ?? ""} onChange={event => setSelectedTime(event.target.value)}
+        <Select value={selectedTime ?? ""} onChange={event => selectTime(`${selectedDate}T${event.target.value}`)}
           disabled={!selectedDate} size="small" inputProps={{ "aria-label": "เวลารูปตัดตามยาว" }}
           sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 86px", sm: "0 1 auto" } }}>
           {uniqueTimes.map(time => <MenuItem key={time} value={time}>{time}</MenuItem>)}
@@ -723,19 +560,19 @@ const LongProfileChart: React.FC<Props> = ({ waterData, chartHeight = 500 }) => 
         <Box sx={overviewMenu}>
           <Button variant="outlined" size="small" startIcon={<ArrowBack />} sx={overviewPill}
             disabled={!selectedDate || dates.indexOf(selectedDate) <= 0}
-            onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") - 1] ?? null)}>ก่อนหน้า</Button>
-          <Button variant={isPlaying ? "contained" : "outlined"} size="small" onClick={handlePlay}
-            sx={isPlaying ? { ...overviewPill, color: "primary.contrastText", bgcolor: "primary.main" } : overviewPill}>
+            onClick={() => selectDate(dates[dates.indexOf(selectedDate) - 1])}>ก่อนหน้า</Button>
+          <Button variant="contained" color="success" size="small" onClick={togglePlayback}
+            disabled={timestamps.length < 2} sx={{ borderRadius: 999, minHeight: 40, fontWeight: 600 }}>
             {isPlaying ? "หยุด" : "เล่น"}
           </Button>
           <Button variant="outlined" size="small" endIcon={<ArrowForward />} sx={overviewPill}
             disabled={!selectedDate || dates.indexOf(selectedDate) >= dates.length - 1}
-            onClick={() => setSelectedDate(dates[dates.indexOf(selectedDate ?? "") + 1] ?? null)}>ถัดไป</Button>
+            onClick={() => selectDate(dates[dates.indexOf(selectedDate) + 1])}>ถัดไป</Button>
         </Box>
       </Box>
 
       <Box sx={{ width: "100%", height: chartHeight }}>
-        {profileData.length > 0 && selectedDate && selectedTime ? (
+        {profileData.length > 0 && waterLevels.length > 0 ? (
           <ApexChart options={chartOptions} series={series} type="line" height="100%" />
         ) : (
           <Box

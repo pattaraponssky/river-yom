@@ -16,6 +16,7 @@ import { Path_URL, formatThaiDay } from "@/lib/utility";
 import { titleStyle } from "@/theme/style";
 import { overviewMenu, overviewPill } from "../../waterOverview";
 import dynamic from "next/dynamic";
+import { useForecastPlayback } from './useForecastPlayback';
 import { FLOW_WARN_LEVELS, TELE_WARN_LEVELS, getWarnLevel } from '../../../lib/warnLevels';
 import { STATION_MAPPING } from '@/components/hooks/useRasData';
 
@@ -44,10 +45,7 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
   const [secondData, setSecondData] = useState<WaterLevelData[]>([]);
   const [selectedStation, setSelectedStation] = useState<string>("YR.03");
   const [shiftValue, setShiftValue] = useState<number>(0);
-  const [selectedDate, setSelectedDate] = useState<string>("");
-  const [selectedTime, setSelectedTime] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
-  const [isPlaying, setIsPlaying] = useState(false);
 
   // ดึงเกณฑ์เตือนภัยจาก warnLevels.ts (รวมทั้ง tele + flow) แทนการอ้าง FLOW_WARN_LEVELS ตรงๆ
   // ซึ่งไม่มีรหัส YR.01-YR.06 อยู่ ทำให้เส้นเตือนภัยหายไปเงียบๆ เมื่อเลือกสถานีกลุ่มนั้น
@@ -106,65 +104,10 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
     [data, selectedStation]
   );
 
-  const groupedByDate = useMemo(() => {
-    return stationData.reduce((acc, item) => {
-      const date = item.time.split("T")[0];
-      if (!acc[date]) acc[date] = [];
-      acc[date].push(item);
-      return acc;
-    }, {} as Record<string, WaterLevelData[]>);
-  }, [stationData]);
-
-  const availableDates = useMemo(() => Object.keys(groupedByDate).sort(), [groupedByDate]);
-
-  const currentSelectedData = useMemo(() => {
-    const targetTime = `${selectedDate}T${selectedTime}`;
-    return stationData.find((item) => item.time === targetTime);
-  }, [stationData, selectedDate, selectedTime]);
-
-  useEffect(() => {
-    if (!availableDates.includes(selectedDate)) {
-      setSelectedDate(availableDates[0] ?? "");
-    }
-  }, [availableDates, selectedDate]);
-
-  const handlePlay = () => {
-    setIsPlaying(prev => !prev);
-  };
-
-  useEffect(() => {
-    if (!isPlaying) return;
-
-    const interval = setInterval(() => {
-      const times = (groupedByDate[selectedDate] || []).map((item) => item.time.split("T")[1]);
-
-      const currentIndex = times.indexOf(selectedTime);
-      const nextIndex = currentIndex + 1;
-
-      if (nextIndex < times.length) {
-        setSelectedTime(times[nextIndex]);
-      } else {
-        const currentDateIndex = availableDates.indexOf(selectedDate);
-        const nextDate = availableDates[currentDateIndex + 1];
-        if (nextDate) {
-          setSelectedDate(nextDate);
-          const newTimes = (groupedByDate[nextDate] || []).map((item) => item.time.split("T")[1]);
-          setSelectedTime(newTimes[0]);
-        } else {
-          setIsPlaying(false);
-        }
-      }
-    }, 400);
-
-    return () => clearInterval(interval);
-  }, [isPlaying, selectedTime, selectedDate, groupedByDate, availableDates]);
-
-  useEffect(() => {
-    const times = (groupedByDate[selectedDate] || []).map((item) => item.time.split("T")[1]);
-    if (times.length > 0 && !times.includes(selectedTime)) {
-      setSelectedTime(times[0]);
-    }
-  }, [selectedDate, groupedByDate, selectedTime]);
+  const timestamps = useMemo(() => [...new Set(stationData.map(item => item.time))], [stationData]);
+  const { selectedTime: timestamp, date: selectedDate, time: selectedTime, dates: availableDates, times,
+    isPlaying, togglePlayback, selectDate, selectTime } = useForecastPlayback(timestamps);
+  const currentSelectedData = stationData.find(item => item.time === timestamp);
 
   const filteredSecondData = useMemo(
     () => secondData.filter((item) => item.station === selectedStation),
@@ -174,6 +117,14 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
   const categories = useMemo(() => filteredSecondData.map((item) => item.time || ""), [filteredSecondData]);
 
   const elevationValue = currentSelectedData?.elevation ?? 0;
+  const verticalRange = useMemo(() => {
+    const values = [
+      ...filteredSecondData.map(point => point.elevation),
+      ...stationData.map(point => point.elevation + shiftValue),
+      ...(Levels ? Object.values(Levels).map(value => value + shiftValue) : []),
+    ];
+    return values.length ? { min: Math.floor(Math.min(...values) - 1), max: Math.ceil(Math.max(...values) + 1) } : {};
+  }, [filteredSecondData, stationData, shiftValue, Levels]);
 
   const chartAnnotations = useMemo(() => {
     if (!Levels) return [];
@@ -257,6 +208,7 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
   const chartOptions = {
     chart: {
       type: "line" as const,
+      animations: { enabled: false },
       height: 450,
       fontFamily: "Prompt",
       zoom: { enabled: false },
@@ -318,6 +270,7 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
       },
     },
     yaxis: {
+      ...verticalRange,
       labels: {
         formatter: (val: any) => Number(val - shiftValue).toFixed(0),
         style: { fontSize: "1rem" },
@@ -369,36 +322,36 @@ const WaterLevelChart: React.FC<Props> = ({ data, chartHeight = 550 }) => {
       </Typography>
 
       <Box sx={{ ...overviewMenu, mb: 2, alignItems: "center" }}>
-        <Select size="small" value={selectedStation} onChange={event => setSelectedStation(event.target.value)}
+        <Select size="small" value={selectedStation} onChange={event => {
+          selectTime(timestamp);
+          setSelectedStation(event.target.value);
+        }}
           inputProps={{ "aria-label": "สถานีระดับน้ำรายชั่วโมง" }}
           sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 100%", sm: "0 1 auto" } }}>
           {Object.keys(STATION_MAPPING).map(station => <MenuItem key={station} value={station}>{station}</MenuItem>)}
         </Select>
-        <Select size="small" value={selectedDate} onChange={event => setSelectedDate(event.target.value)}
+        <Select size="small" value={selectedDate} onChange={event => selectDate(event.target.value)}
           inputProps={{ "aria-label": "วันที่ระดับน้ำรายชั่วโมง" }}
           sx={{ ...overviewPill, px: 0, minWidth: 0, flex: { xs: "1 1 155px", sm: "0 1 auto" } }}>
           {availableDates.map(date => <MenuItem key={date} value={date}>{formatThaiDay(date)}</MenuItem>)}
         </Select>
         {selectedDate && (
-          <Select size="small" value={selectedTime} onChange={event => setSelectedTime(event.target.value)}
+          <Select size="small" value={selectedTime} onChange={event => selectTime(`${selectedDate}T${event.target.value}`)}
             inputProps={{ "aria-label": "เวลาระดับน้ำรายชั่วโมง" }}
             sx={{ ...overviewPill, px: 0, flex: { xs: "1 1 86px", sm: "0 1 auto" } }}>
-            {(groupedByDate[selectedDate] || []).map(item => {
-              const time = item.time.split("T")[1];
-              return <MenuItem key={item.time} value={time}>{time}</MenuItem>;
-            })}
+            {times.map(time => <MenuItem key={time} value={time}>{time}</MenuItem>)}
           </Select>
         )}
         <Box sx={overviewMenu}>
           <Button variant="outlined" size="small" startIcon={<ArrowBack />} sx={overviewPill}
-            onClick={() => setSelectedDate(availableDates[Math.max(0, availableDates.indexOf(selectedDate) - 1)])}
+            onClick={() => selectDate(availableDates[Math.max(0, availableDates.indexOf(selectedDate) - 1)])}
             disabled={availableDates.indexOf(selectedDate) <= 0}>ก่อนหน้า</Button>
-          <Button variant={isPlaying ? "contained" : "outlined"} size="small" onClick={handlePlay}
-            sx={isPlaying ? { ...overviewPill, color: "primary.contrastText", bgcolor: "primary.main" } : overviewPill}>
+          <Button variant="contained" color="success" size="small" onClick={togglePlayback}
+            disabled={timestamps.length < 2} sx={{ borderRadius: 999, minHeight: 40, fontWeight: 600 }}>
             {isPlaying ? "หยุด" : "เล่น"}
           </Button>
           <Button variant="outlined" size="small" endIcon={<ArrowForward />} sx={overviewPill}
-            onClick={() => setSelectedDate(availableDates[Math.min(availableDates.length - 1, availableDates.indexOf(selectedDate) + 1)])}
+            onClick={() => selectDate(availableDates[Math.min(availableDates.length - 1, availableDates.indexOf(selectedDate) + 1)])}
             disabled={availableDates.indexOf(selectedDate) >= availableDates.length - 1}>ถัดไป</Button>
         </Box>
       </Box>

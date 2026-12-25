@@ -1,17 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Alert, Box, Paper, Skeleton, Stack, ToggleButton, Typography, useTheme } from '@mui/material';
+import { Alert, Box, Paper, Skeleton, Stack, ToggleButton, Typography, alpha, useTheme } from '@mui/material';
 import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined';
-import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
 import { useGeoJsonLoader } from '@/components/HydroMap/hooks/useGeoJsonLoader';
 import { useGeoJsonRenderer } from '@/components/HydroMap/hooks/useGeoJsonRenderer';
 import type { useHydroData } from '@/components/HydroMap/hooks/useHydroData';
 import { useLongdoMap } from '@/components/HydroMap/hooks/useLongdoMap';
 import type { HydroMapProps } from '@/components/HydroMap/hydro';
+
 import { overviewPill } from '../../waterOverview';
+import { readingNumber } from '@/components/HydroMap/utils/readingUtils';
 import { mapTone, markerSelections, stationLayers, useStationMarkers, type StationLayer, type StationSelection } from './mapStations';
 import StationMapPanel from './StationMapPanel';
+
+import StationWaterAlerts from './StationWaterAlerts';
+import RainHistoryTable from './RainHistoryTable';
 
 const layerIds = Object.keys(stationLayers) as StationLayer[];
 
@@ -108,6 +112,16 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
   const blue = mapTone('blue', palette.mode);
   const stationCodeTone = mapTone('green', palette.mode);
 
+  function openStationFromList(selection: StationSelection) {
+    const metadata = stationData[selection.layer].info.find(row => String(row.sta_code) === selection.code);
+    const latitude = readingNumber(metadata?.lat);
+    const longitude = readingNumber(metadata?.long);
+    setLayers(current => ({ ...current, [selection.layer]: true }));
+    setSelection(selection);
+    if (map && latitude !== null && longitude !== null) map.location({ lat: latitude, lon: longitude });
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  }
+
   // Longdo can consume the click that follows a touch gesture.
   function startPinPress(event: PointerEvent<HTMLDivElement>) {
     // Layout shifts and scrolling can move the map without triggering ResizeObserver.
@@ -203,22 +217,24 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
           )}
         </Box>
         <Box component="aside" id="map-station-details" ref={panelRef} aria-label="รายละเอียดสถานีบนแผนที่"
-          sx={{
+          sx={theme => ({
             p: { xs: 1.5, md: 2 }, minWidth: 0, scrollMarginTop: '76px', height: { md: desktopHeight },
             overflowY: { md: 'auto' }, borderTop: { xs: 1, md: 0 }, borderLeft: { md: 1 }, borderColor: 'divider',
-            bgcolor: blue.tint,
-          }}>
-          {selection && station ? (
-            <StationMapPanel key={`${selection.layer}:${selection.code}`}
-              station={station} layer={selection.layer} latest={latest} onClose={() => setSelection(null)} />
-          ) : (
-            <Stack alignItems="center" justifyContent="center" spacing={0.75}
-              sx={{ minHeight: { xs: 120, md: '100%' }, textAlign: 'center' }}>
-              <LocationOnOutlinedIcon aria-hidden sx={{ color: 'info.main', fontSize: 30 }} />
-              <Typography component="h3" fontWeight={700}>ข้อมูลสถานีตรวจวัด</Typography>
-              <Typography variant="body2" color="text.secondary">กดหมุดบนแผนที่เพื่อดูค่าตรวจวัดและกราฟย้อนหลัง</Typography>
-            </Stack>
-          )}
+            background: `linear-gradient(180deg, ${alpha(theme.palette.info.main, 0.1)} 0%, ${alpha(theme.palette.info.main, 0.02)} 45%, ${theme.palette.background.paper} 100%)`,
+          })}>
+          <Stack spacing={1.25}>
+            {selection && (station || latest) ? (
+              <StationMapPanel key={`${selection.layer}:${selection.code}`}
+                station={station ?? { sta_code: selection.code, sta_name: selection.code, district: '', province: '' }}
+                layer={selection.layer} latest={latest} onClose={() => setSelection(null)} />
+            ) : (
+              <>
+                <StationWaterAlerts data={data} inMapPanel onSelectStation={openStationFromList} />
+                <Typography variant="body2" color="text.secondary">กดชื่อสถานีหรือหมุดบนแผนที่เพื่อดูค่าตรวจวัดและกราฟย้อนหลัง</Typography>
+              </>
+            )}
+            <RainHistoryTable rainStations={data.rainInfo} teleStations={data.teleInfo} />
+          </Stack>
         </Box>
       </Box>
     </Paper>

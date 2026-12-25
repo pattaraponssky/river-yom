@@ -46,6 +46,8 @@ export interface StationInfo {
   lat: string;
   long: string;
   sta_name: string;
+  name?: string | null;
+  river?: string | null;
   district: string;
   province: string;
 }
