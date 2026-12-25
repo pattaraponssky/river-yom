@@ -1,15 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Alert, Box, Paper, Skeleton, Stack, ToggleButton, Typography, alpha, useTheme } from '@mui/material';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { Alert, Autocomplete, Box, InputAdornment, Paper, Skeleton, Stack, TextField, ToggleButton, Typography, alpha, useTheme } from '@mui/material';
 import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined';
+import SearchIcon from '@mui/icons-material/Search';
 import { useGeoJsonLoader } from '@/components/HydroMap/hooks/useGeoJsonLoader';
 import { useGeoJsonRenderer } from '@/components/HydroMap/hooks/useGeoJsonRenderer';
 import type { useHydroData } from '@/components/HydroMap/hooks/useHydroData';
 import { useLongdoMap } from '@/components/HydroMap/hooks/useLongdoMap';
 import type { HydroMapProps } from '@/components/HydroMap/hydro';
 
-import { overviewPill } from '../../waterOverview';
+import { overviewMenu, overviewPill } from '../../waterOverview';
 import { readingNumber } from '@/components/HydroMap/utils/readingUtils';
 import { mapTone, markerSelections, stationLayers, useStationMarkers, type StationLayer, type StationSelection } from './mapStations';
 import StationMapPanel from './StationMapPanel';
@@ -105,6 +106,16 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
     gate: { info: data.gateInfo, latest: data.latestGateData },
     tele: { info: data.teleInfo, latest: data.latestTeleData },
   };
+  const { flowInfo, rainInfo, gateInfo, teleInfo } = data;
+  const stationOptions = useMemo(() => {
+    const stationsByLayer = { flow: flowInfo, rain: rainInfo, gate: gateInfo, tele: teleInfo };
+    return layerIds.flatMap(layer => stationsByLayer[layer].map(row => ({
+      layer,
+      code: String(row.sta_code),
+      name: row.sta_name?.trim() || row.name?.trim(),
+    })));
+  }, [flowInfo, rainInfo, gateInfo, teleInfo]);
+  const searchSelection = stationOptions.find(option => option.layer === selection?.layer && option.code === selection.code) ?? null;
   const selectedData = selection && stationData[selection.layer];
   const station = selectedData?.info.find(row => String(row.sta_code) === selection?.code);
   const latest = selectedData?.latest.find(row => String(row.sta_code) === selection?.code);
@@ -154,9 +165,61 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
             <Typography variant="caption" color="text.secondary">เลือกชั้นข้อมูลและกดหมุดเพื่อดูรายละเอียด</Typography>
           </Box>
         </Stack>
-        <Box role="group" aria-label="ชั้นข้อมูลบนแผนที่" sx={{
-          display: { xs: 'grid', sm: 'flex' }, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', flexWrap: 'wrap', gap: 0.75,
-        }}>
+        <Box role="group" aria-label="ค้นหาและเลือกชั้นข้อมูลบนแผนที่" sx={{ ...overviewMenu, alignItems: 'center' }}>
+          <Autocomplete
+            id="station-map-search"
+            size="small"
+            sx={{
+              flex: { xs: '1 1 145px', sm: '0 1 240px' },
+              minWidth: { xs: 'min(145px, 100%)', sm: 180 },
+              '& .MuiOutlinedInput-root': { borderRadius: '999px' },
+            }}
+            options={stationOptions}
+            value={searchSelection}
+            getOptionKey={option => `${option.layer}:${option.code}`}
+            getOptionLabel={option => option.name ? `${option.name} (${option.code})` : option.code}
+            isOptionEqualToValue={(option, value) => option.layer === value.layer && option.code === value.code}
+            onChange={(_, option) => {
+              if (option) openStationFromList({ layer: option.layer, code: option.code });
+              else setSelection(null);
+            }}
+            blurOnSelect
+            clearText="ล้างการค้นหา"
+            openText="เปิดรายการสถานี"
+            closeText="ปิดรายการสถานี"
+            noOptionsText="ไม่พบสถานี"
+            renderOption={(props, option) => {
+              const { key, ...optionProps } = props;
+              return (
+                <Box component="li" key={key} {...optionProps}>
+                  <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <Typography variant="body2">{option.name || option.code}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {option.name && `${option.code} · `}{stationLayers[option.layer].label}
+                    </Typography>
+                  </Box>
+                </Box>
+              );
+            }}
+            renderInput={params => (
+              <TextField
+                {...params}
+                label="ค้นหาสถานี"
+                placeholder="ชื่อหรือรหัสสถานี"
+                slotProps={{
+                  input: {
+                    ...params.InputProps,
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" aria-hidden />
+                      </InputAdornment>
+                    ),
+                  },
+                  htmlInput: params.inputProps,
+                }}
+              />
+            )}
+          />
           {layerIds.map(id => {
             const { label } = stationLayers[id];
             return (

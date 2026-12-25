@@ -78,7 +78,8 @@ function buildThresholdMap(): Map<string, ThresholdData> {
 
 const THRESHOLD_MAP = buildThresholdMap();
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 const MODEL_HISTORY_LABEL = 'ค่าระดับน้ำย้อนหลังจากแบบจำลอง';
 const CURRENT_FORECAST_LABEL = 'พยากรณ์รอบล่าสุด';
 const SERIES_COLORS = ['#1E88E5', '#66BB6A', '#90A4AE'];
@@ -185,13 +186,21 @@ const WaterForecastChart: React.FC<Props> = ({ today, archive }) => {
   const yesterday = archive.find(snapshot => snapshot.date === yesterdayDate);
 
   const allSeriesMap = useMemo(() => {
+    const beforeTof = tofTs - HOUR_MS;
     return Object.fromEntries(stations.map(station => {
       const todayPoints = today?.points ?? [];
-      const modelHistory = stationPoints(todayPoints, station, -Infinity, tofTs);
+      const history = stationPoints(todayPoints, station, -Infinity, beforeTof);
+      const firstTime = history[0]?.x;
+      const firstDayTof = firstTime === undefined
+        ? -Infinity
+        : forecastStartTs(new Date(firstTime).toISOString().slice(0, 10));
+      const modelHistory = firstTime !== undefined && firstTime >= firstDayTof - HOUR_MS && firstTime < firstDayTof
+        ? history.filter(({ x }) => x >= firstDayTof)
+        : history;
       const forecast = stationPoints(todayPoints, station, tofTs, Infinity);
       const previousForecast = stationPoints(
         yesterday?.points ?? [], station, yesterdayTofTs, Infinity,
-      );
+      ).filter(({ x }) => x < beforeTof || x >= tofTs);
 
       const series = [
         { name: MODEL_HISTORY_LABEL, data: modelHistory },
@@ -227,7 +236,6 @@ const WaterForecastChart: React.FC<Props> = ({ today, archive }) => {
     min: period === 'forecast' ? tofTs : firstPoint,
     max: period === 'history' ? tofTs : lastPoint,
   };
-
   function stationChart(code: string, height: number) {
     const series = allSeriesMap[code];
     const info = THRESHOLD_MAP.get(code);
