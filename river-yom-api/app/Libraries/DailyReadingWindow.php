@@ -37,11 +37,7 @@ final class DailyReadingWindow
     public function latest(Model $model, string $stationCode, array $metrics, bool $preferMorning = false): ?array
     {
         $start = $this->now->modify('-' . self::LOOKBACK_DAYS . ' days')->setTime(0, 0);
-        $latest = $this->readings($model, $stationCode, $metrics)
-            ->where('datetime >=', $start->format('Y-m-d H:i:s'))
-            ->where('datetime <=', $this->now->format('Y-m-d H:i:s'))
-            ->orderBy('datetime', 'DESC')
-            ->first();
+        $latest = $this->latestObservation($model, $stationCode, $metrics, $start);
 
         if (!$preferMorning || !$latest) {
             return $latest;
@@ -66,6 +62,16 @@ final class DailyReadingWindow
             }
         }
         return $latest;
+    }
+
+    public function latestObservation(Model $model, string $stationCode, array $metrics, ?DateTimeImmutable $start = null): ?array
+    {
+        $query = $this->readings($model, $stationCode, $metrics)
+            ->where('datetime <=', $this->now->format('Y-m-d H:i:s'));
+        if ($start !== null) {
+            $query->where('datetime >=', $start->format('Y-m-d H:i:s'));
+        }
+        return $query->orderBy('datetime', 'DESC')->first();
     }
 
     private function readings(Model $model, string $stationCode, array $metrics): Model

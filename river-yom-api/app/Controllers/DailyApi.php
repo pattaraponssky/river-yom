@@ -133,6 +133,12 @@ class DailyApi extends ResourceController
         return $code ? trim($code) : null;
     }
 
+    // Station detail may show an older observation with its original timestamp.
+    private function latestStationMode(?string $staCode): bool
+    {
+        return $staCode !== null && $this->request->getGet('mode') === 'latest';
+    }
+
     // 🔧 helper: หาวันที่ล่าสุดที่มีข้อมูล (กรองตามสถานีถ้าระบุ)
     protected function getLatestDate($model, $staCode = null, $codeField = 'sta_code', $fallbackFormat = 'Y-m-d')
     {
@@ -309,6 +315,7 @@ class DailyApi extends ResourceController
         $staCode = $this->getCodeFilter('sta_code', $codeSegment);
 
         $window = $date === null ? new DailyReadingWindow() : null;
+        $latestStation = $window !== null && $this->latestStationMode($staCode);
 
         $infoQuery = $infoModel;
         if ($staCode) {
@@ -325,7 +332,10 @@ class DailyApi extends ResourceController
 
         foreach ($flows as $flow) {
             if ($window) {
-                $daily = $window->latest($dataModel, $flow['sta_code'], ['wl', 'discharge']);
+                $metrics = ['wl', 'discharge'];
+                $daily = $latestStation
+                    ? $window->latestObservation($dataModel, $flow['sta_code'], $metrics)
+                    : $window->latest($dataModel, $flow['sta_code'], $metrics);
             } else {
                 $daily = $this->whereDateAt7($dataModel, $flow['sta_code'], $date, 'sta_code');
                 if (!$daily) {
@@ -367,6 +377,7 @@ class DailyApi extends ResourceController
             ?? $this->request->getGet('sta_code');
 
         $window = $date === null ? new DailyReadingWindow() : null;
+        $latestStation = $window !== null && $this->latestStationMode($staCode);
         $date ??= $window->date();
 
         $yearStart = date('Y', strtotime($date)) . '-01-01';
@@ -395,7 +406,10 @@ class DailyApi extends ResourceController
                     $daily = $this->whereDateAt7(new TeleModel(), $code, $yesterday, 'sta_code');
                 }
             } else {
-                $daily = $window->latest($dataModel, $code, ['wl', 'discharge', 'rain_mm'], !$staCode);
+                $metrics = ['wl', 'discharge', 'rain_mm'];
+                $daily = $latestStation
+                    ? $window->latestObservation($dataModel, $code, $metrics)
+                    : $window->latest($dataModel, $code, $metrics, !$staCode);
                 if (!$daily) {
                     continue;
                 }
@@ -467,6 +481,7 @@ class DailyApi extends ResourceController
         $staCode = $this->getCodeFilter('sta_code', $codeSegment);
 
         $window = $date === null ? new DailyReadingWindow() : null;
+        $latestStation = $window !== null && $this->latestStationMode($staCode);
 
         $date ??= $window->date();
 
@@ -486,7 +501,9 @@ class DailyApi extends ResourceController
 
         foreach ($stations as $st) {
             if ($window) {
-                $daily = $window->latest($dataModel, $st['sta_code'], ['rain_mm']);
+                $daily = $latestStation
+                    ? $window->latestObservation($dataModel, $st['sta_code'], ['rain_mm'])
+                    : $window->latest($dataModel, $st['sta_code'], ['rain_mm']);
             } else {
                 $daily = $this->whereDateAt7($dataModel, $st['sta_code'], $date, 'sta_code');
                 if (!$daily) {

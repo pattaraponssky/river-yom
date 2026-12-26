@@ -79,7 +79,7 @@ export default function RainDashboard() {
     setError(null);
 
     try {
-      const res = await fetch(`${API_URL}/api/daily/rain?sta_code=${staCode}`);
+      const res = await fetch(`${API_URL}/api/daily/rain?mode=latest&sta_code=${encodeURIComponent(staCode)}`);
       if (!res.ok) throw new Error('ไม่สามารถดึงข้อมูลได้');
 
       const json = await res.json();
