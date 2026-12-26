@@ -22,11 +22,19 @@ export function mapTone(tone: keyof typeof mapColors, mode: PaletteMode) {
   };
 }
 
+export const dryRainMarkerIcon = 'sun_station_icon.png';
+export const teleMarkerIcons = {
+  normal: 'tele_station_icon_green.png',
+  watch: 'tele_station_icon_yellow.png',
+  alert: 'tele_station_icon_orange.png',
+  crisis: 'tele_station_icon_red.png',
+} as const;
+
 export const stationLayers = {
   flow: { label: 'สถานีน้ำท่า', icon: 'flow_station_icon.png' },
   rain: { label: 'สถานีน้ำฝน', icon: 'rain_station_icon.png' },
   gate: { label: 'ประตูระบายน้ำ', icon: 'gate_icon.png' },
-  tele: { label: 'สถานีติดตั้งโครงการ', icon: 'tele_station_icon_green.png' },
+  tele: { label: 'สถานีติดตั้งโครงการ', icon: teleMarkerIcons.normal },
 } as const;
 
 export type StationLayer = keyof typeof stationLayers;
@@ -37,14 +45,14 @@ export type StationReading = { sta_code: string; datetime: string } &
 export const markerSelections = new WeakMap<object, StationSelection>();
 
 function markerIcon(layer: StationLayer, code: string, reading?: StationReading) {
-  if (layer === 'rain' && !(Number(reading?.rain_mm) > 0)) return 'sun_station_icon.png';
+  if (layer === 'rain' && !(Number(reading?.rain_mm) > 0)) return dryRainMarkerIcon;
   if (layer === 'tele') {
     const value = readingNumber(reading?.wl);
     const level = getWarnLevel(TELE_WARN_LEVELS, code);
     if (value !== null && level) {
-      if (value >= level.crisis) return 'tele_station_icon_red.png';
-      if (value >= level.alert) return 'tele_station_icon_orange.png';
-      if (value >= level.watch) return 'tele_station_icon_yellow.png';
+      if (value >= level.crisis) return teleMarkerIcons.crisis;
+      if (value >= level.alert) return teleMarkerIcons.alert;
+      if (value >= level.watch) return teleMarkerIcons.watch;
     }
   }
   return stationLayers[layer].icon;

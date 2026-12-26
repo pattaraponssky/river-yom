@@ -1,4 +1,5 @@
-import MobileStationReadings from "./MobileStationReadings";
+import { readingNumber } from "@/components/HydroMap/utils/readingUtils";
+import MobileStationReadings, { ReadingTime } from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -22,8 +23,8 @@ import {
   Tooltip,
 } from "@mui/material";
 import { API_URL, Path_URL } from '../../lib/utility';
-import { textStyle, titleStyle } from '../../theme/style';
-import { TableContainer, useTheme } from '@mui/material';
+import { textStyle } from '../../theme/style';
+import { useTheme } from '@mui/material';
 import SourceIcon from '@mui/icons-material/Source';
 
 interface RainData {
@@ -35,8 +36,8 @@ interface RainData {
   long: string;
   date: string;
   datetime?: string | null;
-  rain_mm: string;
-  rain_sum: string;
+  rain_mm: string | number | null;
+  rain_sum: string | number | null;
 }
 
 const RainCard: React.FC = () => {
@@ -67,7 +68,7 @@ const RainCard: React.FC = () => {
         setDataRain(json.data);
 
         const totalRain = json.data.reduce(
-          (sum: number, r: RainData) => sum + parseFloat(r.rain_mm || "0"),
+          (sum: number, r: RainData) => sum + parseFloat(String(r.rain_mm || "0")),
           0
         );
         const totalRainSum = json.data.reduce((sum: number, r: RainData) => {
@@ -96,6 +97,12 @@ const RainCard: React.FC = () => {
   };
 
 
+  const stations = dataRain.map(row => ({
+    ...row,
+    dailyRain: readingNumber(row.rain_mm),
+    accumulatedRain: readingNumber(String(row.rain_sum ?? '').replace(/,/g, '')),
+  })).sort((a, b) => (b.dailyRain ?? -Infinity) - (a.dailyRain ?? -Infinity));
+
   return (
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
       <Card sx={{ borderRadius: { xs: 2, sm: 3 }, boxShadow: 2 }}>
@@ -122,7 +129,6 @@ const RainCard: React.FC = () => {
             >
               สถานีวัดน้ำฝน
               <Typography component="span" sx={{ display: { xs: "none", sm: "inline" }, fontWeight: "bold", fontSize: { sm: "0.85rem", md: "1.1rem" }, fontFamily: "Prompt", color: "text.secondary", ml: 1 }}>
-                (ข้อมูลตรวจวัดเวลา 07:00 น.)
                 <Tooltip title="แหล่งที่มาของข้อมูล">
                     <IconButton
                       size="small"
@@ -160,7 +166,7 @@ const RainCard: React.FC = () => {
             <Grid container alignItems="center" spacing={1}>
               {/* ฝนเฉลี่ยวันนี้ */}
               <Grid size={{ xs: 6 }}>
-                <Typography sx={textStyle}>ปริมาณฝนเฉลี่ย</Typography>
+                <Typography sx={textStyle}>ฝนเฉลี่ยรอบล่าสุด</Typography>
               </Grid>
               <Grid size={{ xs: 3 }} textAlign="center">
                 <Typography 
@@ -204,14 +210,16 @@ const RainCard: React.FC = () => {
             </Grid>
           </Paper>
 
-          <MobileStationReadings label="ข้อมูลสถานีวัดฝน" status={status} stations={dataRain.map(row => ({
+          <MobileStationReadings label="ข้อมูลสถานีวัดฝน" status={status} stations={stations.map(row => ({
             code: row.sta_code,
             name: row.name,
             province: row.province,
             datetime: row.datetime,
             metrics: [
-              { label: 'ปริมาณน้ำฝน', value: numberFormat(row.rain_mm), unit: 'มม.' },
-              { label: 'ฝนสะสม', value: row.rain_sum ?? '—', unit: 'มม.' },
+              { label: 'ฝนรอบล่าสุด', value: row.dailyRain === null ? null : numberFormat(row.dailyRain), unit: 'มม.' },
+            ],
+            details: [
+              { label: 'ฝนสะสมตั้งแต่ 1 ม.ค.', value: row.accumulatedRain === null ? null : numberFormat(row.accumulatedRain), unit: 'มม.' },
             ],
           }))} />
 
@@ -273,17 +281,17 @@ const RainCard: React.FC = () => {
 
               <TableBody aria-busy={status === "loading"}>
                 <DashboardTableStatus columns={4} loading={status === "loading"} error={status === "error"} empty={dataRain.length === 0} />
-                {dataRain.map((row, i) => (
-                  <TableRow key={i} hover>
-                    <TableCell sx={{...textStyle,whiteSpace: "nowrap",lineHeight:{md:"1.94rem",xs:"1.2rem"}}}>{row.name}</TableCell>
+                {stations.map(row => (
+                  <TableRow key={row.sta_code} hover>
+                    <TableCell sx={{...textStyle,whiteSpace: "normal",lineHeight:{md:"1.94rem",xs:"1.2rem"}}}>{row.name}<ReadingTime datetime={row.datetime} /></TableCell>
                     <TableCell sx={textStyle} align="center">
                       {row.province}
                     </TableCell>
                     <TableCell sx={textStyle} align="center">
-                      {numberFormat(row.rain_mm, 2)}
+                      {row.dailyRain === null ? "ไม่มีข้อมูล" : numberFormat(row.dailyRain)}
                     </TableCell>
                     <TableCell sx={textStyle} align="center">
-                      {row.rain_sum}
+                      {row.accumulatedRain === null ? "ไม่มีข้อมูล" : numberFormat(row.accumulatedRain)}
                     </TableCell>
                   </TableRow>
                 ))}

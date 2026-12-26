@@ -1,9 +1,10 @@
-import MobileStationReadings from "./MobileStationReadings";
+import { FLOW_WARN_LEVELS, getWarnLevel } from "@/lib/warnLevels";
+import MobileStationReadings, { ReadingTime, dailyWaterStatus, WaterStatusBadge } from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
 import { API_URL, Path_URL } from '../../lib/utility';
-import { textStyle, titleStyle } from '../../theme/style';
+import { textStyle } from '../../theme/style';
 import { alpha, CardHeader, IconButton, Tooltip, useTheme } from '@mui/material';
 import SourceIcon from '@mui/icons-material/Source';
 import {
@@ -31,6 +32,11 @@ interface FlowData {
   discharge: number;
 }
 
+type FlowApiRow = Omit<FlowData, "wl" | "discharge"> &
+  Record<"wl" | "discharge", number | string | null>;
+
+const allowedStationCodes = ["Y.4", "Y.15", "Y.16", "Y.17", "Y.50", "Y.64"];
+
 const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: boolean }> = ({ flowStationsOverWl, summaryLoading }) => {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [data, setData] = useState<FlowData[]>([]);
@@ -44,16 +50,6 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
     : "#E3F2FD"; // ใช้ gradient เดิมใน light
 
 
-    const allowStaCodes = [
-      "Y.4",
-      "Y.15",
-      "Y.16",
-      "Y.17",
-      "Y.50",
-      // "Y.51",
-      "Y.64",
-    ];
-
   useEffect(() => {
     const controller = new AbortController();
     fetch(`${API_URL}/api/daily/flow`, { signal: controller.signal })
@@ -64,14 +60,14 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
       .then(flowJson => {
         if (controller.signal.aborted) return;
         const fetchedData = flowJson.data
-        .filter((d: any) => allowStaCodes.includes(d.sta_code))
-        .map((d: any) => ({
+        .filter((d: FlowApiRow) => allowedStationCodes.includes(d.sta_code))
+        .map((d: FlowApiRow) => ({
           sta_code: d.sta_code,
           sta_name: d.sta_name,
           province: d.province,
           datetime: d.datetime,
-          wl: parseFloat(d.wl),
-          discharge: parseFloat(d.discharge),
+          wl: parseFloat(String(d.wl ?? "")),
+          discharge: parseFloat(String(d.discharge ?? "")),
         }));
         setData(fetchedData);
         setStatus("ready");
@@ -84,13 +80,20 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
   }, []);
 
   const numberFormat = (num: number, decimals = 2) => {
-    if (isNaN(num)) return "-";
+    if (!Number.isFinite(num)) return "—";
     return num.toLocaleString(undefined, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
     });
   };
 
+
+  const stations = data.map(flow => ({
+    ...flow,
+    threshold: getWarnLevel(FLOW_WARN_LEVELS, flow.sta_code),
+    waterStatus: dailyWaterStatus(FLOW_WARN_LEVELS, flow.sta_code, flow.wl),
+  }))
+    .sort((a, b) => (b.waterStatus?.priority ?? -1) - (a.waterStatus?.priority ?? -1));
 
   return (
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
@@ -118,7 +121,6 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
               >
                 สถานีวัดน้ำท่า 
                   <Typography component="span" sx={{ display: { xs: "none", sm: "inline" }, fontWeight: "bold", fontSize: { sm: "0.85rem", md: "1.1rem" }, fontFamily: "Prompt", color: "text.secondary", ml: 1 }}>
-                    (ข้อมูลตรวจวัดเวลา 07:00 น.)
                     <Tooltip title="แหล่งที่มาของข้อมูล">
                       <IconButton
                         size="small"
@@ -197,14 +199,20 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
             </Grid>
           </Paper>
 
-          <MobileStationReadings label="ข้อมูลสถานีวัดน้ำท่า" status={status} stations={data.map(flow => ({
+          <MobileStationReadings label="ข้อมูลสถานีวัดน้ำท่า" status={status} stations={stations.map(flow => ({
             code: flow.sta_code,
             name: flow.sta_name,
             province: flow.province,
             datetime: flow.datetime,
+            waterStatus: flow.waterStatus,
             metrics: [
-              { label: 'ระดับน้ำ', value: numberFormat(flow.wl), unit: 'ม.รทก.' },
-              { label: 'อัตราการไหล', value: numberFormat(flow.discharge), unit: 'ลบ.ม./วินาที' },
+              { label: 'ระดับน้ำ', value: Number.isFinite(flow.wl) ? numberFormat(flow.wl) : null, unit: 'ม.รทก.' },
+              { label: 'อัตราการไหล', value: Number.isFinite(flow.discharge) ? numberFormat(flow.discharge) : null, unit: 'ลบ.ม./วินาที' },
+            ],
+            details: flow.threshold && [
+              { label: 'เกณฑ์เฝ้าระวัง', value: numberFormat(flow.threshold.watch), unit: 'ม.รทก.' },
+              { label: 'เกณฑ์เตือนภัย', value: numberFormat(flow.threshold.alert), unit: 'ม.รทก.' },
+              { label: 'เกณฑ์วิกฤต', value: numberFormat(flow.threshold.crisis), unit: 'ม.รทก.' },
             ],
           }))} />
 
@@ -261,13 +269,14 @@ const FlowCard: React.FC<{ flowStationsOverWl: number | null; summaryLoading: bo
 
               <TableBody aria-busy={status === "loading"}>
                 <DashboardTableStatus columns={5} loading={status === "loading"} error={status === "error"} empty={data.length === 0} />
-                {data.map((flow, i) => (
-                  <TableRow key={i} hover>
+                {stations.map(flow => (
+                  <TableRow key={flow.sta_code} hover>
                     <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} }}>{flow.sta_code}</TableCell>
-                    <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} ,whiteSpace: "normal",}}>{flow.sta_name}</TableCell>
+                    <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} ,whiteSpace: "normal",}}>{flow.sta_name}<ReadingTime datetime={flow.datetime} /></TableCell>
                     <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} ,whiteSpace: "normal",}}>{flow.province}</TableCell>
                     <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} ,}}>
                       {numberFormat(flow.wl, 2)}
+                      <Box sx={{ mt: 0.25 }}><WaterStatusBadge status={flow.waterStatus} /></Box>
                     </TableCell>
                        <TableCell sx={{ textAlign: "center", ...textStyle, lineHeight:{md:"1.94rem",xs:"1.2rem"} ,}}>
                       {numberFormat(flow.discharge, 2)}

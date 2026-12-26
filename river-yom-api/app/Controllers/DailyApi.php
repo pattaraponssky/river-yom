@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use CodeIgniter\RESTful\ResourceController;
+use App\Libraries\DailyReadingWindow;
 
 use App\Models\ReservoirInfoModel;
 use App\Models\ReservoirModel;
@@ -114,44 +115,11 @@ class DailyApi extends ResourceController
             ->first();
     }
 
-    // ✅ helper: หา record ล่าสุดจริงๆ ของสถานี (ไม่จำกัดวัน, ไม่บังคับใกล้ 07:00)
-    //    ใช้เมื่อระบุ sta_code เจาะจง + ไม่ระบุวันที่ (ต้องการค่าล่าสุดจริงแบบ YR.05)
+    // ใช้กับข้อมูลอ่างเก็บน้ำล่าสุด
     protected function getLatestRecord($model, string $staCode, string $codeField = 'sta_code')
     {
         return $model
             ->where($codeField, $staCode)
-            ->orderBy('datetime', 'DESC')
-            ->first();
-    }
-
-   protected function getAt7OrLatestSameDay($model, string $staCode, string $date, string $codeField = 'sta_code', int $toleranceMinutes = 30)
-    {
-        $row = $model
-            ->where($codeField, $staCode)
-            ->where('DATE(datetime)', $date)
-            ->where("TIME(datetime) = '07:00:00'")
-            ->first();
-
-        if ($row) {
-            return $row;
-        }
-
-        $row = $model
-            ->where($codeField, $staCode)
-            ->where('DATE(datetime)', $date)
-            ->where("ABS(TIMESTAMPDIFF(MINUTE, TIME(datetime), '07:00:00')) <= {$toleranceMinutes}")
-            ->orderBy('ABS(TIMESTAMPDIFF(MINUTE, TIME(datetime), "07:00:00"))', '', false)
-            ->orderBy('datetime', 'ASC')
-            ->first();
-
-        if ($row) {
-            return $row;
-        }
-
-        // 3. ไม่มีอะไรใกล้ 07:00 เลย → ใช้ค่าล่าสุดของวันนั้นแทน
-        return $model
-            ->where($codeField, $staCode)
-            ->where('DATE(datetime)', $date)
             ->orderBy('datetime', 'DESC')
             ->first();
     }
@@ -261,12 +229,10 @@ class DailyApi extends ResourceController
             return $this->failNotFound("ไม่พบสถานีประตูน้ำรหัส '{$staCode}'");
         }
 
-        $isLatestMode = ($date === null);
+        $window = $date === null ? new DailyReadingWindow() : null;
         $exactDay = $this->request->getGet('exact_day') === '1';
 
-        if ($isLatestMode) {
-            $date = $this->getLatestDate(new GateModel(), $staCode, 'sta_code');
-        }
+        $date ??= $window->date();
 
         $yearStart = date('Y', strtotime($date)) . '-01-01';
 
@@ -278,8 +244,8 @@ class DailyApi extends ResourceController
         $no = 1;
 
         foreach ($gates as $gate) {
-            if ($isLatestMode) {
-                $daily = $this->getLatestRecord(new GateModel(), $gate['sta_code'], 'sta_code');
+            if ($window) {
+                $daily = $window->latest($dataModel, $gate['sta_code'], ['wl_upper', 'wl_lower', 'discharge', 'rain_mm']);
             } else {
                 $daily = $this->whereDateAt7($dataModel, $gate['sta_code'], $date, 'sta_code');
                 if ($exactDay && substr($daily['datetime'] ?? '', 0, 10) !== $date) {
@@ -290,12 +256,17 @@ class DailyApi extends ResourceController
                 }
             }
 
-            $sumUntil = $isLatestMode && $daily ? $daily['datetime'] : $date . ' 07:00:00';
+            if (!$daily) {
+                continue;
+            }
+
+            $sumUntil = $window ? $daily['datetime'] : $date . ' 07:00:00';
+            $rainYearStart = $window ? substr($sumUntil, 0, 4) . '-01-01' : $yearStart;
 
             $sumRain = $dataModel
                 ->selectSum('rain_mm', 'total_rain')
                 ->where('sta_code', $gate['sta_code'])
-                ->where('datetime >=', $yearStart . ' 07:00:00')
+                ->where('datetime >=', $rainYearStart . ' 07:00:00')
                 ->where('datetime <=', $sumUntil)
                 ->first();
 
@@ -303,25 +274,23 @@ class DailyApi extends ResourceController
                 ? floatval($sumRain['total_rain'])
                 : null;
 
-            if ($daily) {
-                $result[] = [
-                    'no' => $no++,
-                    'sta_code' => $gate['sta_code'],
-                    'sta_name' => $gate['sta_name'],
-                    'province' => $gate['province'],
-                    'lat' => $gate['lat'],
-                    'long' => $gate['long'],
-                    'date' => substr($daily['datetime'], 0, 10),
-                    'datetime' => $daily['datetime'],
-                    'wl_upper' => round($daily['wl_upper'], 2),
-                    'wl_lower' => round($daily['wl_lower'], 2),
-                    'discharge' => round($daily['discharge'], 2),
-                    'rain_mm' => isset($daily['rain_mm']) && $daily['rain_mm'] !== null && $daily['rain_mm'] !== ''
-                        ? round($daily['rain_mm'], 2)
-                        : null,
-                    'rain_sum' => $rainSum !== null ? round($rainSum, 2) : null
-                ];
-            }
+            $result[] = [
+                'no' => $no++,
+                'sta_code' => $gate['sta_code'],
+                'sta_name' => $gate['sta_name'],
+                'province' => $gate['province'],
+                'lat' => $gate['lat'],
+                'long' => $gate['long'],
+                'date' => substr($daily['datetime'], 0, 10),
+                'datetime' => $daily['datetime'],
+                'wl_upper' => isset($daily['wl_upper']) ? round($daily['wl_upper'], 2) : null,
+                'wl_lower' => isset($daily['wl_lower']) ? round($daily['wl_lower'], 2) : null,
+                'discharge' => isset($daily['discharge']) ? round($daily['discharge'], 2) : null,
+                'rain_mm' => isset($daily['rain_mm']) && $daily['rain_mm'] !== null && $daily['rain_mm'] !== ''
+                    ? round($daily['rain_mm'], 2)
+                    : null,
+                'rain_sum' => $rainSum !== null ? round($rainSum, 2) : null
+            ];
         }
 
         if ($staCode) {
@@ -339,11 +308,7 @@ class DailyApi extends ResourceController
 
         $staCode = $this->getCodeFilter('sta_code', $codeSegment);
 
-        $isLatestMode = ($date === null);
-
-        if ($isLatestMode) {
-            $date = $this->getLatestDate(new FlowModel(), $staCode, 'sta_code');
-        }
+        $window = $date === null ? new DailyReadingWindow() : null;
 
         $infoQuery = $infoModel;
         if ($staCode) {
@@ -359,8 +324,8 @@ class DailyApi extends ResourceController
         $no = 1;
 
         foreach ($flows as $flow) {
-            if ($isLatestMode) {
-                $daily = $this->getLatestRecord(new FlowModel(), $flow['sta_code'], 'sta_code');
+            if ($window) {
+                $daily = $window->latest($dataModel, $flow['sta_code'], ['wl', 'discharge']);
             } else {
                 $daily = $this->whereDateAt7($dataModel, $flow['sta_code'], $date, 'sta_code');
                 if (!$daily) {
@@ -379,8 +344,8 @@ class DailyApi extends ResourceController
                     'long' => $flow['long'],
                     'date' => substr($daily['datetime'], 0, 10),
                     'datetime' => $daily['datetime'],
-                    'wl' => round($daily['wl'], 2),
-                    'discharge' => round($daily['discharge'], 2)
+                    'wl' => isset($daily['wl']) ? round($daily['wl'], 2) : null,
+                    'discharge' => isset($daily['discharge']) ? round($daily['discharge'], 2) : null
                 ];
             }
         }
@@ -401,12 +366,8 @@ class DailyApi extends ResourceController
         $staCode = $this->getCodeFilter('sta_code', $codeSegment)
             ?? $this->request->getGet('sta_code');
 
-        // ✅ ระบุ date มาเอง = ต้องการดูย้อนหลัง → ใช้ logic เดิมทั้งหมด (fallback ไปวันก่อนหน้าได้)
-        $isExplicitDate = ($date !== null);
-
-        if (!$isExplicitDate) {
-            $date = $this->getLatestDate(new TeleModel(), $staCode, 'sta_code');
-        }
+        $window = $date === null ? new DailyReadingWindow() : null;
+        $date ??= $window->date();
 
         $yearStart = date('Y', strtotime($date)) . '-01-01';
 
@@ -426,25 +387,27 @@ class DailyApi extends ResourceController
         foreach ($flows as $flow) {
             $code = $flow['sta_code'];
 
-            if ($isExplicitDate) {
+            if (!$window) {
                 // ดูย้อนหลังตามวันที่ระบุ: ใช้ logic เดิม (07:00 → ใกล้ 07:00 → fallback วันก่อนหน้าได้)
                 $daily = $this->whereDateAt7(new TeleModel(), $code, $date, 'sta_code');
                 if (!$daily) {
                     $yesterday = date('Y-m-d', strtotime($date . ' -1 day'));
                     $daily = $this->whereDateAt7(new TeleModel(), $code, $yesterday, 'sta_code');
                 }
-            } elseif ($staCode) {
-                $daily = $this->getLatestRecord(new TeleModel(), $code, 'sta_code');
             } else {
-                $daily = $this->getAt7OrLatestSameDay(new TeleModel(), $code, $date, 'sta_code');
+                $daily = $window->latest($dataModel, $code, ['wl', 'discharge', 'rain_mm'], !$staCode);
+                if (!$daily) {
+                    continue;
+                }
             }
 
             $sumUntil = $daily ? $daily['datetime'] : ($date . ' 07:00:00');
 
-            $sumRain = (new TeleModel())
+            $rainYearStart = $window ? substr($daily['datetime'], 0, 4) . '-01-01' : $yearStart;
+            $sumRain = $dataModel
                 ->selectSum('rain_mm', 'total_rain')
                 ->where('sta_code', $code)
-                ->where('datetime >=', $yearStart . ' 07:00:00')
+                ->where('datetime >=', $rainYearStart . ' 07:00:00')
                 ->where('datetime <=', $sumUntil)
                 ->first();
 
@@ -503,11 +466,9 @@ class DailyApi extends ResourceController
 
         $staCode = $this->getCodeFilter('sta_code', $codeSegment);
 
-        $isLatestMode = ($date === null);
+        $window = $date === null ? new DailyReadingWindow() : null;
 
-        if ($isLatestMode) {
-            $date = $this->getLatestDate(new RainModel(), $staCode, 'sta_code');
-        }
+        $date ??= $window->date();
 
         $yearStart = date('Y', strtotime($date)) . '-01-01';
 
@@ -524,8 +485,8 @@ class DailyApi extends ResourceController
         $result = [];
 
         foreach ($stations as $st) {
-            if ($isLatestMode) {
-                $daily = $this->getLatestRecord(new RainModel(), $st['sta_code'], 'sta_code');
+            if ($window) {
+                $daily = $window->latest($dataModel, $st['sta_code'], ['rain_mm']);
             } else {
                 $daily = $this->whereDateAt7($dataModel, $st['sta_code'], $date, 'sta_code');
                 if (!$daily) {
@@ -534,12 +495,17 @@ class DailyApi extends ResourceController
                 }
             }
 
-            $sumUntil = $isLatestMode && $daily ? $daily['datetime'] : $date . ' 07:00:00';
+            if (!$daily) {
+                continue;
+            }
+
+            $sumUntil = $window ? $daily['datetime'] : $date . ' 07:00:00';
+            $rainYearStart = $window ? substr($sumUntil, 0, 4) . '-01-01' : $yearStart;
 
             $sumRain = $dataModel
                 ->selectSum('rain_mm', 'total_rain')
                 ->where('sta_code', $st['sta_code'])
-                ->where('datetime >=', $yearStart . ' 07:00:00')
+                ->where('datetime >=', $rainYearStart . ' 07:00:00')
                 ->where('datetime <=', $sumUntil)
                 ->first();
 
@@ -547,21 +513,19 @@ class DailyApi extends ResourceController
                 ? floatval($sumRain['total_rain'])
                 : null;
 
-            if ($daily) {
-                $result[] = [
-                    'sta_code' => $st['sta_code'],
-                    'name' => $st['name'],
-                    'province' => $st['province'],
-                    'lat' => $st['lat'],
-                    'long' => $st['long'],
-                    'date' => substr($daily['datetime'], 0, 10),
-                    'datetime' => $daily['datetime'],
-                    'rain_mm' => isset($daily['rain_mm']) && $daily['rain_mm'] !== null && $daily['rain_mm'] !== ''
-                        ? round($daily['rain_mm'], 2)
-                        : null,
-                    'rain_sum' => $rainSum,
-                ];
-            }
+            $result[] = [
+                'sta_code' => $st['sta_code'],
+                'name' => $st['name'],
+                'province' => $st['province'],
+                'lat' => $st['lat'],
+                'long' => $st['long'],
+                'date' => substr($daily['datetime'], 0, 10),
+                'datetime' => $daily['datetime'],
+                'rain_mm' => isset($daily['rain_mm']) && $daily['rain_mm'] !== null && $daily['rain_mm'] !== ''
+                    ? round($daily['rain_mm'], 2)
+                    : null,
+                'rain_sum' => $rainSum,
+            ];
         }
 
         if ($staCode) {

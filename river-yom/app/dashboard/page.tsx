@@ -2,7 +2,7 @@
 
 import '@/app/globals.css';
 import { Typography, Grid, Box, Button } from '@mui/material';
-import DashboardCards from './components/DashboardCard';
+import DashboardCards, { type DailySummary } from './components/DashboardCard';
 import  { useState, useEffect } from "react";
 import { API_URL } from '../../lib/utility';
 import HydroMap from './components/Map';
@@ -37,7 +37,7 @@ export default function Dashboard() {
   const mapKey = process.env.NEXT_PUBLIC_LONGDO_MAP_KEY!;
   const stationData = useHydroData();
   const [summaryStatus, setSummaryStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [dailySummary, setDailySummary] = useState<any>(null);
+  const [dailySummary, setDailySummary] = useState<DailySummary | null>(null);
   const [yesterdayTele, setYesterdayTele] = useState<Record<string, DashboardTeleReading>>({});
   const clientDate = useClientDate();
 

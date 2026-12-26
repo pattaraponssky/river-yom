@@ -7,9 +7,21 @@ import { StationReadingChange } from '@/components/Data/StationReadingChange';
 import { thaiTodayYMD } from '@/components/hooks/useRasData';
 import type { DashboardTeleReading } from '@/components/Dashboard/TeleCard';
 import DashboardCard from '../../../components/Dashboard/DashboardCard';
+import { readingNumber } from '@/components/HydroMap/utils/readingUtils';
+
+export interface DailySummary {
+  discharge_gate?: Record<string, number | string | null> | [];
+  discharge_gate_datetime?: string | null;
+  flow_stations_over_wl?: number | null;
+  flow_water_level_datetime?: string | null;
+  avg_rain_mm?: number | null;
+  avg_rain_datetime?: string | null;
+  tha_nang_ngam_water_level?: number | null;
+  tha_nang_ngam_datetime?: string | null;
+}
 
 interface DashboardCardsProps {
-  data: any;
+  data: DailySummary | null;
   yesterdayYR05?: DashboardTeleReading;
   loading?: boolean;   // เพิ่ม prop นี้เพื่อบอกว่ากำลังโหลด
   error?: string | null; // ถ้ามี error จาก fetch
@@ -18,6 +30,10 @@ interface DashboardCardsProps {
 const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, loading = false, error = null }) => {
   // สร้าง array การ์ดจากข้อมูลจริง (dynamic)
   const yesterday = data?.tha_nang_ngam_datetime?.slice(0, 10) === thaiTodayYMD() ? yesterdayYR05 : undefined;
+  const gateValues = Object.values(data?.discharge_gate ?? {}).flatMap(value => {
+    const discharge = readingNumber(value);
+    return discharge === null ? [] : [discharge];
+  });
   const cardData = data
     ? [
         {
@@ -26,17 +42,10 @@ const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, lo
           value: '3',
           unit: 'ปตร.',
           // value_data: data.discharge_gate?.['tng'] ?? '0', // ใช้ optional chaining + fallback
-          value_data: data.discharge_gate
-            ? [
-                'tng',
-                'wst',
-                'kpk',
-              ]
-                .reduce((sum: number, code: string) => {
-                  return sum + parseFloat(data.discharge_gate[code] || '0');
-                }, 0)
-                .toFixed(2)
+          value_data: gateValues.length
+            ? gateValues.reduce((sum, value) => sum + value, 0).toFixed(2)
             : '—',
+          datetime: data.discharge_gate_datetime,
           unit_data: 'ลบ.ม./วินาที',
           image: `${Path_URL}/images/icons/gate_icon.png`,
           gradient: 'linear-gradient(135deg, #e57373, #d32f2f)',
@@ -48,6 +57,7 @@ const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, lo
           value: '7',
           unit: 'สถานี',
           value_data: data.flow_stations_over_wl ?? '—',
+          datetime: data.flow_water_level_datetime,
           unit_data: 'สถานี',
           image: `${Path_URL}/images/icons/flow_station_icon.png`,
           gradient: 'linear-gradient(135deg, #4db6ac, #00796b)',
@@ -55,11 +65,12 @@ const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, lo
         },
         {
           title: 'สถานีวัดน้ำฝน',
-          subTitle: 'ฝนเฉลี่ยวันนี้',
+          subTitle: 'ฝนเฉลี่ยรายวัน',
           value: '7',
           unit: 'สถานี',
           // value_data: 8.23,
           value_data: data.avg_rain_mm ?? '—',
+          datetime: data.avg_rain_datetime,
           unit_data: 'มม.',
           image: `${Path_URL}/images/icons/rain_station_icon.png`,
           gradient: 'linear-gradient(135deg, #ffd54f, #ff8f00)',
@@ -75,6 +86,7 @@ const DashboardCards: React.FC<DashboardCardsProps> = ({ data, yesterdayYR05, lo
             ? Number(data.tha_nang_ngam_water_level).toFixed(2)
             : '—',
           unit_data: 'ม.รทก.',
+          datetime: data.tha_nang_ngam_datetime,
           image: `${Path_URL}/images/icons/tele_station_icon.png`,
           gradient: 'linear-gradient(135deg, #64b5f6, #1976d2)',
           link: '/tele',

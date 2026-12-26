@@ -13,6 +13,7 @@ import type { HydroMapProps } from '@/components/HydroMap/hydro';
 import { overviewMenu, overviewPill } from '../../waterOverview';
 import { readingNumber } from '@/components/HydroMap/utils/readingUtils';
 import { mapTone, markerSelections, stationLayers, useStationMarkers, type StationLayer, type StationSelection } from './mapStations';
+import StationMapLegend from './StationMapLegend';
 import StationMapPanel from './StationMapPanel';
 
 import StationWaterAlerts from './StationWaterAlerts';
@@ -244,7 +245,7 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
         </Box>
       </Stack>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) minmax(310px, 32%)' } }}>
-        <Box aria-busy={!isReady && !hasError} sx={{ position: 'relative', minWidth: 0,
+        <Box aria-busy={!isReady && !hasError} sx={{ position: 'relative', isolation: 'isolate', minWidth: 0,
           height: { xs: height ?? 'clamp(23rem, 60svh, 32rem)', md: desktopHeight }, bgcolor: 'action.hover' }}>
           <Box ref={mapContainerRef} onPointerDownCapture={startPinPress} onPointerUpCapture={finishPinPress}
             onPointerCancelCapture={() => { pinPress.current = null; }}
@@ -253,7 +254,7 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
               if (pin) setSelection(pin);
             }}
             sx={{
-              width: '100%', height: '100%',
+              width: '100%', height: '100%', isolation: 'isolate',
               '& .dashboard-pin': {
                 display: 'grid', justifyItems: 'center', gap: '2px', p: 0, minWidth: 42, cursor: 'pointer',
                 border: 0, bgcolor: 'transparent', color: '#15243d',
@@ -278,6 +279,7 @@ export default function HydroMap({ mapKey, JsonPaths, height, data }: HydroMapPr
               )}
             </Box>
           )}
+          {isReady && <StationMapLegend />}
         </Box>
         <Box component="aside" id="map-station-details" ref={panelRef} aria-label="รายละเอียดสถานีบนแผนที่"
           sx={theme => ({

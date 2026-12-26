@@ -12,6 +12,7 @@ import {
   Tooltip,
 } from '@mui/material';
 import Link from 'next/link';
+import { formatReadingTime } from '@/components/HydroMap/utils/readingUtils';
 
 interface DashboardCardProps {
   title: string;
@@ -23,6 +24,7 @@ interface DashboardCardProps {
   image: string;
   link: string;
   comparison?: React.ReactNode;
+  datetime?: string | null;
   // gradient ลบออกเพราะไม่ใช้แล้ว
 }
 
@@ -36,6 +38,7 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
   image,
   link,
   comparison,
+  datetime,
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
@@ -192,6 +195,11 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
                 </Typography>
               </Stack>
 
+              {datetime && (
+                <Typography display="block" variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                  {formatReadingTime(datetime)}
+                </Typography>
+              )}
               {comparison && (
                 <Box sx={{ position: 'relative', zIndex: 2, pointerEvents: 'none',
                   '& button': { pointerEvents: 'auto', minHeight: { xs: 36, sm: 'auto' } } }}>

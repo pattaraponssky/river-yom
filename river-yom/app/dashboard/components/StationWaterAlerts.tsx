@@ -121,10 +121,13 @@ function NearBankCard({ stations, status, onSelectStation }: {
         <Box sx={{ minWidth: 0 }}>
           <Typography fontWeight={700} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <WaterOutlinedIcon aria-hidden sx={{ fontSize: 18, color: 'secondary.main' }} />
-            ใกล้ล้นตลิ่ง
+            ระดับน้ำเทียบแนวตลิ่ง
+          </Typography>
+          <Typography variant="caption" display="block" color="text.secondary">
+            เรียงจากสถานีที่ระดับน้ำใกล้ระดับตลิ่งที่สุด
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            ระดับตลิ่งสีม่วง · ระยะถึงตลิ่งสีเขียว · ล้นตลิ่งสีแดง
+            ระยะถึงตลิ่งสีเขียว · ล้นตลิ่งสีแดง
           </Typography>
         </Box>
       </AccordionSummary>

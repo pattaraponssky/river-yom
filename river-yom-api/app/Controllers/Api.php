@@ -1,6 +1,7 @@
 <?php
 namespace App\Controllers;
 use CodeIgniter\Controller;
+use App\Libraries\DailyReadingWindow;
 use Config\Database;
 use App\Models\ReservoirModel; 
 use App\Models\RainModel; 
@@ -218,121 +219,43 @@ class API extends Controller
 
     public function dailySummary()
     {
+        $window = new DailyReadingWindow();
+        $reportTimes = $window->morningReportTimes();
+        $firstReport = static function (callable $load) use ($reportTimes): array {
+            foreach ($reportTimes as $datetime) {
+                $rows = $load($datetime);
+                if ($rows) {
+                    return [$rows, $datetime];
+                }
+            }
+            return [[], null];
+        };
+
         $rainModel = new RainModel();
-        $flowModel = new FlowModel();
+        [$rain, $rainTime] = $firstReport(static function ($datetime) use ($rainModel) {
+            $row = $rainModel->selectAvg('rain_mm', 'avg_rain')
+                ->where('datetime', $datetime)
+                ->whereIn('sta_code', ['690171', '690151', '40052', '40062'])
+                ->first();
+            return isset($row['avg_rain']) ? $row : [];
+        });
+
         $gateModel = new GateModel();
-        $reservoirModel = new ReservoirModel();
-
-        // ✅ กำหนดวันที่ + เวลา 07:00:00 สำหรับ query กับ column datetime
-        $today     = date('Y-m-d');
-        $yesterday = date('Y-m-d', strtotime('-1 day'));
-        $todayDT     = $today . ' 07:00:00';
-        $yesterdayDT = $yesterday . ' 07:00:00';
-
-        // 1. ฝนเฉลี่ยของทุกสถานี
-        $stations = ['690171', '690151', '40052', '40062'];
-
-        $avgRain = $rainModel
-            ->selectAvg('rain_mm', 'avg_rain')
-            ->where('datetime', $yesterdayDT) // ✅ แก้เป็น datetime 07:00
-            ->whereIn('sta_code', $stations)
-            ->first();
-
-        // 2. Discharge Gate ของสถานีที่กำหนด
-        $stations = ['tng', 'wst', 'kpk'];
-
-        $dischargeGateData = $gateModel
+        [$gate, $gateTime] = $firstReport(static fn ($datetime) => $gateModel
             ->select('sta_code, discharge')
-            ->where('datetime', $todayDT) // ✅ แก้เป็น datetime 07:00
-            ->whereIn('sta_code', $stations)
+            ->where('datetime', $datetime)
+            ->whereIn('sta_code', ['tng', 'wst', 'kpk'])
             ->where('discharge IS NOT NULL', null, false)
-            ->findAll();
+            ->findAll());
 
-        $dischargeSummaryGate = [];
-        $allZeroGate = true;
-
-        foreach ($dischargeGateData as $d) {
-            $dischargeSummaryGate[$d['sta_code']] = $d['discharge'];
-            if (floatval($d['discharge']) > 0) {
-                $allZeroGate = false;
-            }
-        }
-
-        if (empty($dischargeGateData) || $allZeroGate) {
-            $dischargeGateDataYesterday = $gateModel
-                ->select('sta_code, discharge')
-                ->where('datetime', $yesterdayDT) // ✅ แก้เป็น datetime 07:00
-                ->whereIn('sta_code', $stations)
-                ->where('discharge IS NOT NULL', null, false)
-                ->findAll();
-
-            $dischargeSummaryGate = [];
-            foreach ($dischargeGateDataYesterday as $d) {
-                $dischargeSummaryGate[$d['sta_code']] = $d['discharge'];
-            }
-        }
-
-        // 3. Discharge Flow ของสถานีที่กำหนด
+        $flowModel = new FlowModel();
         $stationsFlow = ['Y.15', 'Y.16', 'Y.4', 'Y.50', 'Y.64', 'Y.51', 'Y.17'];
-
-        $dischargeFlowData = $flowModel
+        [$discharge] = $firstReport(static fn ($datetime) => $flowModel
             ->select('sta_code, discharge')
-            ->where('datetime', $todayDT) // ✅ แก้เป็น datetime 07:00
+            ->where('datetime', $datetime)
             ->whereIn('sta_code', $stationsFlow)
             ->where('discharge IS NOT NULL', null, false)
-            ->findAll();
-
-        $dischargeSummaryFlow = [];
-        $allZeroFlow = true;
-
-        foreach ($dischargeFlowData as $d) {
-            $dischargeSummaryFlow[$d['sta_code']] = $d['discharge'];
-            if (floatval($d['discharge']) > 0) {
-                $allZeroFlow = false;
-            }
-        }
-
-        if (empty($dischargeFlowData) || $allZeroFlow) {
-            $dischargeFlowDataYesterday = $flowModel
-                ->select('sta_code, discharge')
-                ->where('datetime', $yesterdayDT) // ✅ แก้เป็น datetime 07:00
-                ->whereIn('sta_code', $stationsFlow)
-                ->where('discharge IS NOT NULL', null, false)
-                ->findAll();
-
-            $dischargeSummaryFlow = [];
-            foreach ($dischargeFlowDataYesterday as $d) {
-                $dischargeSummaryFlow[$d['sta_code']] = $d['discharge'];
-            }
-        }
-
-        // 4. Volume น้ำรวมของอ่าง
-        $todayData = $reservoirModel
-            ->select('res_code, volume')
-            ->where('datetime', $todayDT) // ✅ แก้เป็น datetime 07:00
-            ->findAll();
-
-        $hasZeroVolumeFlow = false;
-        foreach ($todayData as $row) {
-            if (floatval($row['volume']) == 0) {
-                $hasZeroVolumeFlow = true;
-                break;
-            }
-        }
-
-        if ($hasZeroVolumeFlow || empty($todayData)) {
-            $totalVolumeData = $reservoirModel
-                ->selectSum('volume', 'total_volume')
-                ->where('datetime', $yesterdayDT) // ✅ แก้เป็น datetime 07:00
-                ->first()['total_volume'] ?? 0;
-        } else {
-            $totalVolumeData = $reservoirModel
-                ->selectSum('volume', 'total_volume')
-                ->where('datetime', $todayDT) // ✅ แก้เป็น datetime 07:00
-                ->first()['total_volume'] ?? 0;
-        }
-
-        $totalVolume = $totalVolumeData - 57.46;
+            ->findAll());
 
         // 5. Flow: นับจำนวนสถานีที่ wl มากกว่าที่กำหนด
         $wlThresholds = [
@@ -346,27 +269,30 @@ class API extends Controller
             'Y.17' => 41.80,
         ];
 
-        $stationsOverWL = 0;
-        $flowToday = $flowModel->where('datetime', $todayDT)->findAll(); // ✅ แก้เป็น datetime 07:00
-        foreach ($flowToday as $f) {
-            if (isset($wlThresholds[$f['sta_code']]) && is_numeric($f['wl']) && $f['wl'] > $wlThresholds[$f['sta_code']]) {
-                $stationsOverWL++;
-            }
-        }
+        [$flow, $flowTime] = $firstReport(static fn ($datetime) => $flowModel
+            ->select('sta_code, wl')
+            ->where('datetime', $datetime)
+            ->whereIn('sta_code', array_keys($wlThresholds))
+            ->where('wl IS NOT NULL', null, false)
+            ->findAll());
 
-        $teleModel = new TeleModel();
-        $thaNangNgam = $teleModel->getTodayTeleDataByStationCodes(['YR.05'])[0] ?? null;
+        $stationsOverWL = $flowTime === null ? null : count(array_filter($flow,
+            static fn ($row) => is_numeric($row['wl']) && $row['wl'] > $wlThresholds[$row['sta_code']]));
+
+        $thaNangNgam = $window->latest(new TeleModel(), 'YR.05', ['wl'], true);
         $thaNangNgamLevel = is_numeric($thaNangNgam['wl'] ?? null)
             ? (float) $thaNangNgam['wl'] : null;
 
         return $this->respond([
             'tha_nang_ngam_water_level' => $thaNangNgamLevel,
             'tha_nang_ngam_datetime' => $thaNangNgam['datetime'] ?? null,
-            'datetime' => $today,
-            'avg_rain_mm' => round($avgRain['avg_rain'], 2),
-            'discharge_gate' => $dischargeSummaryGate,
-            'discharge_flow' => $dischargeSummaryFlow,
-            // 'total_reservoir_volume' => round($totalVolume, 2),
+            'datetime' => $window->date(),
+            'avg_rain_mm' => isset($rain['avg_rain']) ? round($rain['avg_rain'], 2) : null,
+            'avg_rain_datetime' => $rainTime,
+            'discharge_gate' => array_column($gate, 'discharge', 'sta_code'),
+            'discharge_gate_datetime' => $gateTime,
+            'discharge_flow' => array_column($discharge, 'discharge', 'sta_code'),
+            'flow_water_level_datetime' => $flowTime,
             'flow_stations_over_wl' => $stationsOverWL
         ]);
     }

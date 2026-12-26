@@ -1,4 +1,4 @@
-import MobileStationReadings from "./MobileStationReadings";
+import MobileStationReadings, { ReadingTime } from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import { Skeleton } from "@mui/material";
 import React, { useEffect, useState } from "react";
@@ -36,6 +36,9 @@ interface GateData {
   rain_mm : number;
 }
 
+type GateApiRow = Omit<GateData, "wl_upper" | "wl_lower" | "discharge" | "rain_mm"> &
+  Record<"wl_upper" | "wl_lower" | "discharge" | "rain_mm", number | string | null>;
+
 const GateCard: React.FC = () => {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [data, setData] = useState<GateData[]>([]);
@@ -59,14 +62,14 @@ const GateCard: React.FC = () => {
       })
       .then((json) => {
         if (controller.signal.aborted) return;
-        const fetchedData = json.data.map((d: any) => ({
+        const fetchedData = json.data.map((d: GateApiRow) => ({
           sta_name: d.sta_name,
           sta_code: d.sta_code,
           datetime: d.datetime,
-          wl_upper: parseFloat(d.wl_upper),
-          wl_lower: parseFloat(d.wl_lower),
-          discharge: parseFloat(d.discharge),
-          rain_mm: parseFloat(d.rain_mm),
+          wl_upper: parseFloat(String(d.wl_upper ?? "")),
+          wl_lower: parseFloat(String(d.wl_lower ?? "")),
+          discharge: parseFloat(String(d.discharge ?? "")),
+          rain_mm: parseFloat(String(d.rain_mm ?? "")),
         }));
         setData(fetchedData);
         setStatus("ready");
@@ -84,7 +87,7 @@ const GateCard: React.FC = () => {
   }, []);
 
   const numberFormat = (num: number, decimals = 2) => {
-    if (isNaN(num)) return "-";
+    if (!Number.isFinite(num)) return "—";
     return num.toLocaleString(undefined, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
@@ -111,9 +114,6 @@ const GateCard: React.FC = () => {
                sx={{ fontWeight: "bold", fontSize: { xs: "0.9rem", sm: "1.05rem", md: "1.4rem" }, fontFamily: "Prompt" }}
             >
               ประตูระบายน้ำ
-            </Typography>
-            <Typography component="span" sx={{ display: { xs: "none", sm: "inline" }, fontWeight: "bold", fontSize: { sm: "0.85rem", md: "1.1rem" }, fontFamily: "Prompt", color: "text.secondary", ml: 1 }}>
-              (ข้อมูลตรวจวัดเวลา 07:00 น.)
             </Typography>
               <Tooltip title="แหล่งที่มาของข้อมูล">
                     <IconButton
@@ -194,10 +194,12 @@ const GateCard: React.FC = () => {
             name: gate.sta_name,
             datetime: gate.datetime,
             metrics: [
-              { label: 'ระดับน้ำเหนือประตู', value: numberFormat(gate.wl_upper), unit: 'ม.รทก.' },
-              { label: 'ระดับน้ำท้ายประตู', value: numberFormat(gate.wl_lower), unit: 'ม.รทก.' },
-              { label: 'อัตราการระบาย', value: numberFormat(gate.discharge), unit: 'ลบ.ม./วินาที' },
-              { label: 'ปริมาณน้ำฝน', value: numberFormat(gate.rain_mm), unit: 'มม.' },
+              { label: 'ระดับน้ำเหนือประตู', value: Number.isFinite(gate.wl_upper) ? numberFormat(gate.wl_upper) : null, unit: 'ม.รทก.' },
+              { label: 'ระดับน้ำท้ายประตู', value: Number.isFinite(gate.wl_lower) ? numberFormat(gate.wl_lower) : null, unit: 'ม.รทก.' },
+            ],
+            details: [
+              { label: 'อัตราการระบาย', value: Number.isFinite(gate.discharge) ? numberFormat(gate.discharge) : null, unit: 'ลบ.ม./วินาที' },
+              { label: 'ปริมาณน้ำฝน', value: Number.isFinite(gate.rain_mm) ? numberFormat(gate.rain_mm) : null, unit: 'มม.' },
             ],
           }))} />
 
@@ -259,7 +261,7 @@ const GateCard: React.FC = () => {
                 {data.map((gate, i) => {
                   return (
                     <TableRow key={i} hover>
-                      <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem",whiteSpace: "nowrap",}}}>{gate.sta_name}</TableCell>
+                      <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem",whiteSpace: "normal",}}}>{gate.sta_name}<ReadingTime datetime={gate.datetime} /></TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}}>{gate.sta_code}</TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}} align="center">{numberFormat(gate.wl_upper, 2)}</TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}} align="center">{numberFormat(gate.wl_lower, 2)}</TableCell>

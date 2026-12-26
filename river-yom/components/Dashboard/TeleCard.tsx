@@ -1,4 +1,5 @@
-import MobileStationReadings from "./MobileStationReadings";
+import { compareToBank, getBankLevel, TELE_WARN_LEVELS } from "@/lib/warnLevels";
+import MobileStationReadings, { ReadingTime, dailyWaterStatus, WaterStatusBadge } from "./MobileStationReadings";
 import DashboardTableStatus from "./DashboardTableStatus";
 import React, { useEffect, useState } from "react";
 import {
@@ -9,15 +10,14 @@ import {
   CardContent,
   Divider,
   Grid,
-  IconButton,
   Paper,
+  Skeleton,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import { API_URL, Path_URL } from '../../lib/utility';
@@ -25,7 +25,6 @@ import { textStyle } from '../../theme/style';
 import { useTheme } from '@mui/material';
 import { StationReadingChange } from '@/components/Data/StationReadingChange';
 import { thaiTodayYMD } from '@/components/hooks/useRasData';
-import SourceIcon from '@mui/icons-material/Source';
 
 interface TeleData {
   sta_name: string;
@@ -35,6 +34,9 @@ interface TeleData {
   rain_mm: number;
   discharge: number;
 }
+
+type TeleApiRow = Omit<TeleData, "wl" | "rain_mm" | "discharge"> &
+  Record<"wl" | "rain_mm" | "discharge", number | string | null>;
 
 export interface DashboardTeleReading {
   sta_code: string;
@@ -46,11 +48,9 @@ export interface DashboardTeleReading {
 const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = ({ previous }) => {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [data, setData] = useState<TeleData[]>([]);
-  const [totalDcToday, setTotalDcToday] = useState<number>(0);
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const primary = theme.palette.primary.main;
-  const secondary = theme.palette.secondary.main;
 
   const cardColor = isDark
     ? `linear-gradient(135deg, ${theme.palette.background.paper}88, ${theme.palette.background.paper}cc)` // โปร่งแสงเข้ม
@@ -65,22 +65,16 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
       })
       .then((json) => {
         if (controller.signal.aborted) return;
-        const fetchedData = json.data.map((d: any) => ({
+        const fetchedData = json.data.map((d: TeleApiRow) => ({
           sta_name: d.sta_name,
           sta_code: d.sta_code,
           datetime: d.datetime,
-          wl: parseFloat(d.wl),
-          rain_mm: parseFloat(d.rain_mm),
-          discharge: parseFloat(d.discharge),
+          wl: parseFloat(String(d.wl ?? "")),
+          rain_mm: parseFloat(String(d.rain_mm ?? "")),
+          discharge: parseFloat(String(d.discharge ?? "")),
         }));
         setData(fetchedData);
         setStatus("ready");
-
-        const total = fetchedData.reduce(
-          (sum: number, d: TeleData) => sum + (d.discharge || 0),
-          0
-        );
-        setTotalDcToday(total);
       })
       .catch(() => {
         if (!controller.signal.aborted) setStatus("error");
@@ -89,7 +83,7 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
   }, []);
 
   const numberFormat = (num: number, decimals = 2) => {
-    if (isNaN(num)) return "-";
+    if (!Number.isFinite(num)) return "—";
     return num.toLocaleString(undefined, {
       minimumFractionDigits: decimals,
       maximumFractionDigits: decimals,
@@ -104,6 +98,30 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
       history={{ type: 'tele', metric, stationCode: tele.sta_code, currentTime: tele.datetime, previousTime: yesterday?.datetime }}
       unit={metric === 'wl' ? 'ม.' : 'ลบ.ม./วินาที'} compact />;
   }
+
+  const stations = data.map(tele => {
+    const bank = getBankLevel(TELE_WARN_LEVELS, tele.sta_code);
+    const bankComparison = Number.isFinite(tele.wl) ? compareToBank(TELE_WARN_LEVELS, tele.sta_code, tele.wl) : undefined;
+    return {
+      ...tele,
+      waterStatus: dailyWaterStatus(TELE_WARN_LEVELS, tele.sta_code, tele.wl),
+      bankLevel: bank === undefined ? null : numberFormat(bank),
+      bankDifference: bankComparison?.label ?? null,
+      bankDifferenceColor: bankComparison?.over ? 'error.main' : bankComparison && bankComparison.diff < 0
+        ? 'success.main' : 'text.primary',
+    } as const;
+  }).sort((a, b) => (b.waterStatus?.priority ?? -1) - (a.waterStatus?.priority ?? -1));
+
+  const discharges = data.map(row => row.discharge).filter(Number.isFinite);
+  const rainReadings = data.map(row => row.rain_mm).filter(Number.isFinite);
+  const totalDischarge = discharges.length ? discharges.reduce((sum, value) => sum + value, 0) : null;
+  const averageRain = rainReadings.length ? rainReadings.reduce((sum, value) => sum + value, 0) / rainReadings.length : null;
+  const summaryMetrics = [
+    { label: 'สถานีที่มีข้อมูลตรวจวัด', value: data.filter(row =>
+      [row.wl, row.discharge, row.rain_mm].some(Number.isFinite)).length, unit: 'สถานี' },
+    { label: 'อัตราการไหลรวม', value: totalDischarge === null ? null : numberFormat(totalDischarge), unit: 'ลบ.ม./วินาที' },
+    { label: 'ปริมาณฝนเฉลี่ย', value: averageRain === null ? null : numberFormat(averageRain), unit: 'มม.' },
+  ];
 
   return (
     <Box sx={{ mx: "auto", mb: { xs: 1.5, sm: 2 } }}>
@@ -126,23 +144,6 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
             >
               สถานีติดตั้งโครงการพื้นที่ฝั่งขวาแม่น้ำยม
             </Typography>
-            <Typography component="span" sx={{ display: { xs: "none", sm: "inline" }, fontWeight: "bold", fontSize: { sm: "0.85rem", md: "1.1rem" }, fontFamily: "Prompt", color: "text.secondary", ml: 1 }}>
-              (ข้อมูลตรวจวัดเวลา 07:00 น.)
-            </Typography>
-             {/* <Tooltip title="แหล่งที่มาของข้อมูล">
-                <IconButton
-                  size="medium"
-                  sx={{ ml: 1 }}
-                  onClick={() =>
-                    window.open(
-                      'https://hyd-app-db.rid.go.th/',
-                      '_blank'
-                    )
-                  }
-                >
-                  <SourceIcon fontSize="medium" />
-                </IconButton>
-            </Tooltip> */}
           </Box>
 
           <Divider sx={{ mb: { xs: 1.25, sm: 2 } }} />
@@ -159,79 +160,34 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
             }}
           >
             <Grid container spacing={1} alignItems="center">
-              <Grid size={{ xs: 6 }}>
-                <Typography sx={textStyle}>สถานีโทรมาตรทั้งหมด</Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="center">
-                <Typography 
-                  sx={{
-                    fontWeight: 800,
-                    fontSize: { xs: '1.05rem', sm: '1.4rem' },
-                    background: `linear-gradient(90deg, ${primary}, ${secondary})`,
-                    WebkitBackgroundClip: 'text',
-                    WebkitTextFillColor: 'transparent',
-                  }}
-                >
-                  {/* {data.length} */}
-                  6
-                </Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="right">
-                <Typography sx={{ color: "gray",...textStyle }}>สถานี</Typography>
-              </Grid>
-
-              <Grid size={{ xs: 6 }}>
-                <Typography sx={textStyle}>ปริมาณน้ำท่ารายวันรวม</Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="center">
-                <Typography 
-                    sx={{
-                      fontWeight: 800,
-                      fontSize: { xs: '1.05rem', sm: '1.4rem' },
-                      background: `linear-gradient(90deg, ${primary}, ${secondary})`,
-                      WebkitBackgroundClip: 'text',
-                      WebkitTextFillColor: 'transparent',
-                    }}
-                  >
-                  {/* {numberFormat(totalDcToday, 2)} */}
-                  131.20
-                </Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="right">
-                <Typography sx={{ color: "gray",...textStyle }}>ลบ.ม./วินาที</Typography>
-              </Grid>
-
-              <Grid size={{ xs: 6 }}>
-                <Typography sx={textStyle}>ปริมาณฝนเฉลี่ย</Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="center">
-                <Typography 
-                    sx={{
-                      fontWeight: 800,
-                      fontSize: { xs: '1.05rem', sm: '1.4rem' },
-                      background: `linear-gradient(90deg, ${primary}, ${secondary})`,
-                      WebkitBackgroundClip: 'text',
-                      WebkitTextFillColor: 'transparent',
-                    }}
-                  >
-                  {/* {numberFormat(totalDcToday, 2)} */}
-                  12.34
-                </Typography>
-              </Grid>
-              <Grid size={{ xs: 3 }} textAlign="right">
-                <Typography sx={{ color: "gray",...textStyle }}>มม.</Typography>
-              </Grid>
+              {summaryMetrics.map(({ label, value, unit }) => (
+                <React.Fragment key={label}>
+                  <Grid size={6}><Typography sx={textStyle}>{label}</Typography></Grid>
+                  <Grid size={3} textAlign="center">
+                    <Typography fontWeight={800} sx={{ overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>
+                      {status === 'loading' ? <Skeleton width={44} sx={{ mx: 'auto' }} /> : status === 'ready' ? value ?? '—' : '—'}
+                    </Typography>
+                  </Grid>
+                  <Grid size={3} textAlign="right"><Typography color="text.secondary" sx={textStyle}>{unit}</Typography></Grid>
+                </React.Fragment>
+              ))}
             </Grid>
           </Paper>
 
-          <MobileStationReadings label="ข้อมูลสถานีโทรมาตร" status={status} stations={data.map(tele => ({
+          <MobileStationReadings label="ข้อมูลสถานีโทรมาตร" status={status} stations={stations.map(tele => ({
             code: tele.sta_code,
             name: tele.sta_name,
             datetime: tele.datetime,
+            waterStatus: tele.waterStatus,
             metrics: [
-              { label: 'ระดับน้ำ', value: numberFormat(tele.wl), unit: 'ม.รทก.', comparison: comparison(tele, 'wl') },
-              { label: 'อัตราการไหล', value: numberFormat(tele.discharge), unit: 'ลบ.ม./วินาที', comparison: comparison(tele, 'discharge') },
-              { label: 'ปริมาณน้ำฝน', value: numberFormat(tele.rain_mm), unit: 'มม.' },
+              { label: 'ระดับน้ำ', value: Number.isFinite(tele.wl) ? numberFormat(tele.wl) : null, unit: 'ม.รทก.', fullWidth: true },
+              { label: 'ระดับตลิ่ง', value: tele.bankLevel, unit: 'ม.รทก.' },
+              { label: 'สูง/ต่ำ (ม.) ระดับตลิ่ง', value: tele.bankDifference, unit: '', color: tele.bankDifferenceColor },
+            ],
+            details: [
+              { label: 'ระดับน้ำเทียบเมื่อวาน', value: Number.isFinite(tele.wl) ? numberFormat(tele.wl) : null, unit: 'ม.รทก.', comparison: comparison(tele, 'wl') },
+              { label: 'อัตราการไหล', value: Number.isFinite(tele.discharge) ? numberFormat(tele.discharge) : null, unit: 'ลบ.ม./วินาที', comparison: comparison(tele, 'discharge') },
+              { label: 'ปริมาณน้ำฝน', value: Number.isFinite(tele.rain_mm) ? numberFormat(tele.rain_mm) : null, unit: 'มม.' },
             ],
           }))} />
 
@@ -257,12 +213,25 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
                   <TableCell align="center" sx={{ color: "white",...textStyle, fontWeight: "bold" }}>
                     รหัส
                   </TableCell>
+                  <TableCell align="center" sx={{ color: "white", ...textStyle, fontWeight: "bold", whiteSpace: "nowrap" }}>
+                    ระดับตลิ่ง
+                    <br />
+                    (ม.รทก.)
+                  </TableCell>
                   <TableCell align="center" sx={{ color: "white",...textStyle ,fontWeight: "bold",whiteSpace: "nowrap",}}>
                     ระดับน้ำ
                     <br />
                     <Typography sx={{ color: "white", fontSize:"0.8rem",fontWeight: "bold",fontFamily:"Prompt" }}>
                       (ม.รทก.)
                     </Typography>
+                  </TableCell>
+                  <TableCell align="center" sx={{ color: "white", ...textStyle, fontWeight: "bold", whiteSpace: "nowrap" }}>
+                    <Box component="span" sx={{ color: '#ffe0e0' }}>สูง</Box>
+                    {'/'}
+                    <Box component="span" sx={{ color: '#ceffdb' }}>ต่ำ</Box>
+                    {' (ม.)'}
+                    <br />
+                    ระดับตลิ่ง
                   </TableCell>
                    <TableCell align="center" sx={{ color: "white",...textStyle,fontWeight: "bold",whiteSpace: "nowrap", }}>
                     อัตราการไหล
@@ -282,14 +251,24 @@ const TeleCard: React.FC<{ previous: Record<string, DashboardTeleReading> }> = (
               </TableHead>
 
               <TableBody aria-busy={status === "loading"}>
-                <DashboardTableStatus columns={5} loading={status === "loading"} error={status === "error"} empty={data.length === 0} />
-                {data.map(tele => (
+                <DashboardTableStatus columns={7} loading={status === "loading"} error={status === "error"} empty={data.length === 0} />
+                {stations.map(tele => (
                     <TableRow key={tele.sta_code} hover>
-                      <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem",whiteSpace: "nowrap",}}}>{tele.sta_name}</TableCell>
+                      <TableCell sx={{ ...textStyle, whiteSpace: "normal" }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5 }}>
+                          {tele.sta_name}
+                          <WaterStatusBadge status={tele.waterStatus} />
+                        </Box>
+                        <ReadingTime datetime={tele.datetime} />
+                      </TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"2.2rem",xs:"1.2rem"}}}>{tele.sta_code}</TableCell>
+                      <TableCell align="center" sx={textStyle}>{tele.bankLevel ?? '—'}</TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"1.4rem",xs:"1.2rem"}}} align="center" style={{ justifyContent: 'center' }}>
                         {numberFormat(tele.wl, 2)}
                         {comparison(tele, 'wl')}
+                      </TableCell>
+                      <TableCell align="center" sx={{ ...textStyle, color: tele.bankDifferenceColor, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                        {tele.bankDifference ?? '—'}
                       </TableCell>
                       <TableCell sx={{...textStyle,lineHeight:{md:"1.4rem",xs:"1.2rem"}}} align="center" style={{ justifyContent: 'center' }}>
                         {numberFormat(tele.discharge, 2)}
